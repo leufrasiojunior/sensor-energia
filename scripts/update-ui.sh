@@ -23,6 +23,7 @@ echo "[2/3] Atualizando arquivos da interface em /opt/monitor-energia-ui..."
 mkdir -p /opt/monitor-energia-ui/templates
 install -m 755 "${INSTALL_REPO_DIR}/ui/app.py" /opt/monitor-energia-ui/app.py
 install -m 644 "${INSTALL_REPO_DIR}/ui/templates/index.html" /opt/monitor-energia-ui/templates/index.html
+install -m 755 "${INSTALL_REPO_DIR}/scripts/update-ui.sh" /usr/local/bin/update-ui.sh
 
 echo "[3/3] Reiniciando monitor-energia-ui.service..."
 systemctl restart monitor-energia-ui.service

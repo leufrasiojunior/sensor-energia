@@ -44,6 +44,7 @@ mkdir -p /etc/monitor-energia /opt/monitor-energia-ui/templates "${SKETCH_DIR}"
 
 install -m 755 "${INSTALL_REPO_DIR}/src/monitor_energia.py" /usr/local/bin/monitor_energia.py
 install -m 755 "${INSTALL_REPO_DIR}/scripts/atualiza_arduino.sh" /usr/local/bin/atualiza_arduino.sh
+install -m 755 "${INSTALL_REPO_DIR}/scripts/update-ui.sh" /usr/local/bin/update-ui.sh
 install -m 755 "${INSTALL_REPO_DIR}/ui/app.py" /opt/monitor-energia-ui/app.py
 install -m 644 "${INSTALL_REPO_DIR}/ui/templates/index.html" /opt/monitor-energia-ui/templates/index.html
 install -m 644 "${INSTALL_REPO_DIR}/arduino/sensor_energia/sensor_energia.ino" "${SKETCH_DIR}/sensor_energia.ino"
