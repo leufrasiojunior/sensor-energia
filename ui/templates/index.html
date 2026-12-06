@@ -71,6 +71,11 @@
             <span class="w-2 h-2 rounded-full bg-rose-400"></span>
             <span>Terminal Web</span>
           </button>
+
+          <button type="button" data-nav="backup" onclick="selecionarAba('backup')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-sm font-medium transition">
+            <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
+            <span>Backup &amp; Restauração</span>
+          </button>
         </nav>
       </div>
 
@@ -342,6 +347,38 @@
         <iframe id="iframe-terminal" src="about:blank" title="Terminal Web" class="w-full h-[540px] rounded-lg border border-slate-800 bg-black"></iframe>
       </section>
 
+      <!-- BACKUP & RESTAURAÇÃO -->
+      <section id="sec-backup" class="tab-section hidden space-y-6">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-semibold text-indigo-400">Exportar Backup Completo (.zip)</h3>
+              <p class="text-xs text-slate-400">Gera um arquivo <code>.zip</code> com <code>config.json</code>, daemon, scripts, unidades <code>systemd</code>, painel web e sketch Arduino.</p>
+            </div>
+            <a href="/api/backup" class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold shadow whitespace-nowrap text-center transition">
+              Baixar Backup (.zip)
+            </a>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div class="border-b border-slate-800 pb-3">
+            <h3 class="text-lg font-semibold text-emerald-400">Restaurar Backup (.zip)</h3>
+            <p class="text-xs text-slate-400">Envie um arquivo <code>backup-monitor-energia-*.zip</code> para restaurar suas configurações ou o sistema completo.</p>
+          </div>
+          <label class="inline-flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" id="backup-apenas-config" checked class="w-4 h-4 rounded bg-slate-950 border-slate-700 text-emerald-500" />
+            <span class="text-sm text-slate-300">Restaurar apenas <code>config.json</code> e <code>.ino</code> (recomendado — preserva a versão atual da UI e scripts)</span>
+          </label>
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
+            <input type="file" id="input-backup-zip" accept=".zip" class="block w-full text-sm text-slate-300 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-indigo-300 hover:file:bg-slate-700 bg-slate-950 border border-slate-700 rounded-lg p-1.5" />
+            <button type="button" id="btn-restaurar-backup" onclick="restaurarBackup()" class="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-lg whitespace-nowrap transition">
+              Restaurar Backup
+            </button>
+          </div>
+        </div>
+      </section>
+
     </main>
   </div>
 
@@ -374,6 +411,10 @@
       terminal: {
         titulo: "Terminal Web (Fallback)",
         subtitulo: "Acesso direto ao shell do Raspberry Pi via ttyd (porta 7681)"
+      },
+      backup: {
+        titulo: "Backup & Restauração",
+        subtitulo: "Exporte ou restaure um arquivo .zip com configurações e arquivos do sistema"
       }
     };
 
@@ -389,7 +430,7 @@
       if (alvo) alvo.classList.remove("hidden");
 
       const barraSalvar = document.getElementById("barra-salvar");
-      if (aba === "home" || aba === "terminal") {
+      if (aba === "home" || aba === "terminal" || aba === "backup") {
         barraSalvar.classList.add("hidden");
       } else {
         barraSalvar.classList.remove("hidden");
@@ -731,6 +772,49 @@
       const urlTerminal = `${window.location.protocol}//${window.location.hostname}:7681`;
       document.getElementById("link-terminal-direto").href = urlTerminal;
       document.getElementById("iframe-terminal").src = urlTerminal;
+    }
+
+    async function restaurarBackup() {
+      const input = document.getElementById("input-backup-zip");
+      if (!input.files || input.files.length === 0) {
+        mostrarAlerta(false, "Selecione um arquivo .zip de backup antes de restaurar.");
+        return;
+      }
+      const apenasConfig = document.getElementById("backup-apenas-config").checked;
+      const msgConfirm = apenasConfig
+        ? "Deseja restaurar config.json e sketch .ino deste backup?"
+        : "ATENÇÃO: Isso sobrescreverá todos os arquivos do sistema contidos no backup (incluindo UI e scripts). Deseja continuar?";
+      if (!confirm(msgConfirm)) return;
+
+      const btn = document.getElementById("btn-restaurar-backup");
+      btn.disabled = true;
+      btn.textContent = "Restaurando...";
+
+      const formData = new FormData();
+      formData.append("arquivo_zip", input.files[0]);
+      formData.append("apenas_config", apenasConfig ? "1" : "0");
+
+      try {
+        const res = await fetch("/api/restaurar-backup", {
+          method: "POST",
+          body: formData
+        });
+        const data = await res.json();
+        mostrarAlerta(data.ok, `${data.mensagem}\n\n${data.detalhes || ""}`);
+        if (data.ok) {
+          input.value = "";
+          await carregarConfig();
+          atualizarLogs();
+          if (data.ui_reiniciando) {
+            setTimeout(() => location.reload(), 3500);
+          }
+        }
+      } catch (err) {
+        mostrarAlerta(false, "Erro ao restaurar backup: " + err);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Restaurar Backup";
+      }
     }
 
     selecionarAba("home");

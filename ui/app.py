@@ -259,8 +259,10 @@ def gerar_backup():
         "/etc/monitor-energia/config.json",
         "/usr/local/bin/monitor_energia.py",
         "/usr/local/bin/atualiza_arduino.sh",
+        "/usr/local/bin/update-ui.sh",
         "/etc/systemd/system/monitor-energia.service",
         "/etc/systemd/system/monitor-energia-ui.service",
+        "/etc/systemd/system/monitor-energia-terminal.service",
         "/opt/monitor-energia-ui",
         sketch_dir,
     ]
@@ -288,6 +290,86 @@ def gerar_backup():
         as_attachment=True,
         download_name=f"backup-monitor-energia-{timestamp}.zip"
     )
+
+
+@app.route("/api/restaurar-backup", methods=["POST"])
+def restaurar_backup():
+    if "arquivo_zip" not in request.files:
+        return jsonify({"ok": False, "mensagem": "Nenhum arquivo .zip enviado."}), 400
+    f = request.files["arquivo_zip"]
+    if not f.filename.endswith(".zip"):
+        return jsonify({"ok": False, "mensagem": "Envie um arquivo com extensão .zip."}), 400
+
+    apenas_config = request.form.get("apenas_config", "1") == "1"
+    prefixos_permitidos = (
+        "etc/monitor-energia/",
+        "usr/local/bin/",
+        "etc/systemd/system/",
+        "opt/monitor-energia-ui/",
+        "home/",
+    )
+
+    restaurados = []
+    ignorados = []
+    ui_alterada = False
+
+    try:
+        raw_bytes = io.BytesIO(f.read())
+        with zipfile.ZipFile(raw_bytes, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                rel = info.filename.lstrip("/")
+                norm = os.path.normpath(rel)
+                if norm.startswith("..") or "\\" in rel or not norm.startswith(prefixos_permitidos):
+                    ignorados.append(rel)
+                    continue
+
+                if apenas_config and not (
+                    norm == "etc/monitor-energia/config.json" or norm.endswith(".ino")
+                ):
+                    continue
+
+                destino = "/" + norm
+                if norm == "etc/monitor-energia/config.json":
+                    json.loads(zf.read(info).decode("utf-8"))
+
+                os.makedirs(os.path.dirname(destino), exist_ok=True)
+                with open(destino, "wb") as out:
+                    out.write(zf.read(info))
+
+                if destino.endswith((".py", ".sh")):
+                    os.chmod(destino, 0o755)
+                if norm.startswith("opt/monitor-energia-ui/") or norm == "etc/systemd/system/monitor-energia-ui.service":
+                    ui_alterada = True
+                restaurados.append(destino)
+    except Exception as e:
+        return jsonify({"ok": False, "mensagem": f"Erro ao processar arquivo .zip: {e}"}), 400
+
+    if not restaurados:
+        return jsonify({
+            "ok": False,
+            "mensagem": "Nenhum arquivo compatível encontrado no backup para restaurar."
+        }), 400
+
+    if os.geteuid() == 0:
+        subprocess.run(["systemctl", "daemon-reload"], check=False)
+        subprocess.run(["systemctl", "restart", "monitor-energia.service"], check=False)
+        if ui_alterada:
+            subprocess.Popen(
+                ["bash", "-c", "sleep 1 && systemctl restart monitor-energia-ui.service"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            )
+
+    detalhes = "Arquivos restaurados:\n- " + "\n- ".join(restaurados)
+    if ignorados:
+        detalhes += "\n\nIgnorados por segurança:\n- " + "\n- ".join(ignorados)
+    return jsonify({
+        "ok": True,
+        "ui_reiniciando": ui_alterada,
+        "mensagem": f"Backup restaurado com sucesso ({len(restaurados)} arquivo(s))!",
+        "detalhes": detalhes,
+    })
 
 
 @app.route("/api/status", methods=["GET"])
