@@ -3,8 +3,10 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import time
 import zipfile
 from datetime import datetime
 import requests
@@ -13,6 +15,14 @@ from flask import Flask, render_template, request, jsonify, send_file
 
 app = Flask(__name__)
 CONFIG_PATH = os.environ.get("MONITOR_CONFIG_PATH", "/etc/monitor-energia/config.json")
+_DEFAULT_REPO_DIR = "/opt/sensor-energia"
+if not os.path.isdir(os.path.join(_DEFAULT_REPO_DIR, ".git")):
+    _LOCAL_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.path.isdir(os.path.join(_LOCAL_REPO, ".git")):
+        _DEFAULT_REPO_DIR = _LOCAL_REPO
+REPO_DIR = os.environ.get("SENSOR_REPO_DIR", _DEFAULT_REPO_DIR)
+_UPDATE_CACHE = {"ts": 0.0, "data": None}
+UPDATE_CACHE_TTL = 300
 
 INO_TEMPLATE = """// Gerado automaticamente pelo Painel Web Monitor Energia
 const int PINO_SENSOR = {pino_sensor};
@@ -334,6 +344,67 @@ def testar_ha():
         })
     except Exception as e:
         return jsonify({"ok": False, "saida": str(e)})
+
+
+@app.route("/api/check-update", methods=["GET"])
+def check_update():
+    force = request.args.get("force") == "1"
+    now = time.time()
+    if not force and _UPDATE_CACHE["data"] and (now - _UPDATE_CACHE["ts"]) < UPDATE_CACHE_TTL:
+        return jsonify(_UPDATE_CACHE["data"])
+
+    if not os.path.isdir(os.path.join(REPO_DIR, ".git")):
+        return jsonify({"ok": False, "update_available": False, "erro": f"Repositório git não encontrado em {REPO_DIR}"})
+
+    try:
+        local_res = subprocess.run(
+            ["git", "-C", REPO_DIR, "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=5
+        )
+        remote_res = subprocess.run(
+            ["git", "-C", REPO_DIR, "ls-remote", "origin", "refs/heads/main"],
+            capture_output=True, text=True, timeout=8
+        )
+        if local_res.returncode != 0 or remote_res.returncode != 0:
+            erro = (local_res.stderr or remote_res.stderr).strip() or "Falha ao consultar GitHub."
+            return jsonify({"ok": False, "update_available": False, "erro": erro})
+
+        local_commit = local_res.stdout.strip()
+        remote_line = remote_res.stdout.strip().split()
+        remote_commit = remote_line[0][:len(local_commit)] if remote_line else ""
+        if not remote_commit:
+            return jsonify({"ok": False, "update_available": False, "erro": "Branch main não encontrada no remoto."})
+
+        payload = {
+            "ok": True,
+            "local_commit": local_commit,
+            "remote_commit": remote_commit,
+            "update_available": local_commit != remote_commit,
+        }
+        _UPDATE_CACHE["ts"] = now
+        _UPDATE_CACHE["data"] = payload
+        return jsonify(payload)
+    except Exception as e:
+        return jsonify({"ok": False, "update_available": False, "erro": str(e)})
+
+
+@app.route("/api/atualizar-ui", methods=["POST"])
+def atualizar_ui():
+    script_path = os.path.join(REPO_DIR, "scripts", "update-ui.sh")
+    if not os.path.isfile(script_path):
+        return jsonify({"ok": False, "mensagem": f"Script não encontrado em {script_path}"}), 404
+    if os.geteuid() != 0:
+        return jsonify({"ok": False, "mensagem": "Atualização pela UI requer execução como root (serviço systemd no RPi)."}), 403
+
+    _UPDATE_CACHE["ts"] = 0.0
+    _UPDATE_CACHE["data"] = None
+    subprocess.Popen(
+        ["bash", "-c", f"sleep 1 && bash {shlex.quote(script_path)}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return jsonify({"ok": True, "mensagem": "Atualização iniciada! Reiniciando o painel web..."})
 
 
 if __name__ == "__main__":

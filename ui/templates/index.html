@@ -17,6 +17,8 @@
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <span id="badge-status" class="px-3 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">Verificando...</span>
+        <button type="button" id="badge-versao" onclick="verificarAtualizacao(true)" title="Clique para verificar atualizações no GitHub" class="px-3 py-1 rounded-full text-xs font-mono bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700">v. ...</button>
+        <button type="button" id="btn-atualizar-ui" onclick="atualizarInterface()" class="hidden px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg text-xs font-semibold shadow animate-pulse">Atualizar UI</button>
         <button type="button" onclick="testarSSH()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-medium border border-slate-700">Testar SSH</button>
         <button type="button" onclick="testarRele()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-medium border border-slate-700">Ping Relé</button>
         <button type="button" onclick="testarHA()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-medium border border-slate-700">Testar HA</button>
@@ -376,8 +378,59 @@
       mostrarAlerta(data.ok, "Teste Home Assistant:\n" + data.saida);
     }
 
+    async function verificarAtualizacao(force = false) {
+      const badge = document.getElementById("badge-versao");
+      const btn = document.getElementById("btn-atualizar-ui");
+      try {
+        const res = await fetch(force ? "/api/check-update?force=1" : "/api/check-update");
+        const data = await res.json();
+        if (!data.ok) {
+          badge.textContent = "v. offline";
+          badge.title = data.erro || "Não foi possível verificar atualização";
+          btn.classList.add("hidden");
+          return;
+        }
+        if (data.update_available) {
+          badge.textContent = `v. ${data.local_commit} → ${data.remote_commit}`;
+          badge.className = "px-3 py-1 rounded-full text-xs font-mono bg-amber-950 text-amber-300 border border-amber-700";
+          btn.textContent = `Atualizar UI (${data.remote_commit})`;
+          btn.classList.remove("hidden");
+        } else {
+          badge.textContent = `v. ${data.local_commit}`;
+          badge.className = "px-3 py-1 rounded-full text-xs font-mono bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700";
+          badge.title = "Interface atualizada (clique para verificar novamente)";
+          btn.classList.add("hidden");
+        }
+      } catch (err) {
+        badge.textContent = "v. erro";
+      }
+    }
+
+    async function atualizarInterface() {
+      if (!confirm("Deseja baixar a nova versão da interface e reiniciar o painel web?")) return;
+      const btn = document.getElementById("btn-atualizar-ui");
+      btn.disabled = true;
+      btn.classList.remove("animate-pulse");
+      btn.textContent = "Atualizando...";
+      try {
+        const res = await fetch("/api/atualizar-ui", { method: "POST" });
+        const data = await res.json();
+        mostrarAlerta(data.ok, data.mensagem);
+        if (data.ok) {
+          setTimeout(() => location.reload(), 4500);
+        } else {
+          btn.disabled = false;
+          btn.textContent = "Atualizar UI";
+        }
+      } catch (err) {
+        mostrarAlerta(false, "Erro ao iniciar atualização: " + err);
+        btn.disabled = false;
+      }
+    }
+
     carregarConfig();
     atualizarLogs();
+    verificarAtualizacao();
     setInterval(atualizarLogs, 5000);
   </script>
 </body>
