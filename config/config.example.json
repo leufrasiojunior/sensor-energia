@@ -1,0 +1,31 @@
+{
+  "python": {
+    "proxmox_ip": "192.168.31.97",
+    "proxmox_user": "leonald",
+    "usar_sudo": true,
+    "porta_serial": "/dev/ttyUSB0",
+    "baud_rate": 9600,
+    "tuya_device_id": "COLE_SEU_DEVICE_ID_AQUI",
+    "tuya_ip": "192.168.31.11",
+    "tuya_local_key": "COLE_SUA_LOCAL_KEY_AQUI",
+    "tuya_version": 3.4,
+    "delay_queda_seg": 600,
+    "delay_retorno_seg": 15,
+    "desligar_rele_apos_shutdown": true,
+    "tempo_shutdown_servidor": 90,
+    "ping_host": "8.8.8.8",
+    "delay_pos_ping_seg": 30,
+    "ha_habilitado": true,
+    "ha_url": "http://192.168.31.47:8123",
+    "ha_token": "COLE_SEU_TOKEN_HA_AQUI",
+    "ha_entity_id": "sensor.status_energia_rua"
+  },
+  "arduino": {
+    "pino_sensor": 2,
+    "debounce_ms": 1500,
+    "usar_pullup": true,
+    "energia_ativa_em_high": true,
+    "fqbn": "arduino:avr:nano",
+    "sketch_dir": "/home/leonald/sensor_energia"
+  }
+}

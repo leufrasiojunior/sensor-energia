@@ -1,0 +1,19 @@
+# Configurações locais e segredos
+config.json
+etc/monitor-energia/config.json
+*.bak
+*.zip
+*.tar.gz
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Sistema / IDE
+.DS_Store
+.vscode/
+.idea/

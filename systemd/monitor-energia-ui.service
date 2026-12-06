@@ -1,0 +1,13 @@
+[Unit]
+Description=Painel Web Monitor de Energia
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/monitor-energia-ui/app.py
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "=================================================================="
+echo " PROVISIONAMENTO: MONITOR DE ENERGIA (RPi + Arduino + UI)"
+echo "=================================================================="
+
+if [ "${EUID}" -ne 0 ]; then
+  echo "[ERRO] Execute este script como root:"
+  echo "  curl -sSL https://raw.githubusercontent.com/leufrasiojunior/sensor-energia/main/install.sh | sudo bash"
+  exit 1
+fi
+
+REPO_URL="${REPO_URL:-https://github.com/leufrasiojunior/sensor-energia.git}"
+REPO_BRANCH="${REPO_BRANCH:-main}"
+INSTALL_REPO_DIR="${INSTALL_REPO_DIR:-/opt/sensor-energia}"
+USUARIO_PADRAO="${USUARIO_PADRAO:-leonald}"
+SKETCH_DIR="/home/${USUARIO_PADRAO}/sensor_energia"
+
+echo "[1/7] Atualizando sistema e instalando dependências base..."
+apt-get update -y
+apt-get install -y python3-pip python3-dev curl unzip git openssh-client
+
+echo "[2/7] Instalando bibliotecas Python globais..."
+pip3 install pyserial tinytuya flask requests --break-system-packages
+
+echo "[3/7] Instalando arduino-cli e plataforma arduino:avr..."
+if ! command -v arduino-cli &> /dev/null; then
+  curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh
+fi
+arduino-cli core update-index
+arduino-cli core install arduino:avr
+
+echo "[4/7] Baixando/atualizando repositório (${REPO_URL})..."
+if [ -d "${INSTALL_REPO_DIR}/.git" ]; then
+  git -C "${INSTALL_REPO_DIR}" pull --ff-only origin "${REPO_BRANCH}"
+else
+  rm -rf "${INSTALL_REPO_DIR}"
+  git clone --depth 1 --branch "${REPO_BRANCH}" "${REPO_URL}" "${INSTALL_REPO_DIR}"
+fi
+
+echo "[5/7] Instalando arquivos do projeto e preservando config.json existente..."
+mkdir -p /etc/monitor-energia /opt/monitor-energia-ui/templates "${SKETCH_DIR}"
+
+install -m 755 "${INSTALL_REPO_DIR}/src/monitor_energia.py" /usr/local/bin/monitor_energia.py
+install -m 755 "${INSTALL_REPO_DIR}/scripts/atualiza_arduino.sh" /usr/local/bin/atualiza_arduino.sh
+install -m 755 "${INSTALL_REPO_DIR}/ui/app.py" /opt/monitor-energia-ui/app.py
+install -m 644 "${INSTALL_REPO_DIR}/ui/templates/index.html" /opt/monitor-energia-ui/templates/index.html
+install -m 644 "${INSTALL_REPO_DIR}/arduino/sensor_energia/sensor_energia.ino" "${SKETCH_DIR}/sensor_energia.ino"
+
+if id "${USUARIO_PADRAO}" &> /dev/null; then
+  chown -R "${USUARIO_PADRAO}:${USUARIO_PADRAO}" "${SKETCH_DIR}"
+fi
+
+if [ ! -f /etc/monitor-energia/config.json ]; then
+  install -m 600 "${INSTALL_REPO_DIR}/config/config.example.json" /etc/monitor-energia/config.json
+  echo "[CONFIG] Criado /etc/monitor-energia/config.json a partir do modelo."
+else
+  echo "[CONFIG] /etc/monitor-energia/config.json já existe e foi mantido."
+fi
+
+echo "[6/7] Configurando serviços systemd..."
+install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia.service" /etc/systemd/system/monitor-energia.service
+install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia-ui.service" /etc/systemd/system/monitor-energia-ui.service
+systemctl daemon-reload
+systemctl enable monitor-energia.service monitor-energia-ui.service
+
+echo "[7/7] Configurando SSH, gravando Arduino (se conectado) e iniciando serviços..."
+mkdir -p /root/.ssh && chmod 700 /root/.ssh
+if [ ! -f /root/.ssh/id_ed25519 ]; then
+  ssh-keygen -t ed25519 -f /root/.ssh/id_ed25519 -N "" -q
+fi
+
+if [ -e /dev/ttyUSB0 ]; then
+  echo "[ARDUINO] Placa detectada em /dev/ttyUSB0. Compilando e gravando firmware..."
+  arduino-cli compile --fqbn arduino:avr:nano "${SKETCH_DIR}" || true
+  arduino-cli upload -p /dev/ttyUSB0 --fqbn arduino:avr:nano "${SKETCH_DIR}" || true
+fi
+
+systemctl restart monitor-energia.service monitor-energia-ui.service
+
+echo ""
+echo "=================================================================="
+echo " INSTALAÇÃO CONCLUÍDA COM SUCESSO!"
+echo "=================================================================="
+echo "1. Painel Web disponível em: http://$(hostname -I | awk '{print $1}'):8080"
+echo "2. Autorize esta chave pública SSH no Proxmox (authorized_keys):"
+echo ""
+cat /root/.ssh/id_ed25519.pub
+echo ""
+echo "3. Restaure seu backup (.zip) copiando o config.json para /etc/monitor-energia/config.json"
+echo "   ou preencha a Local Key do Tuya e o Token do HA direto pelo painel web."
+echo "=================================================================="
