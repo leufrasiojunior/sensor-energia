@@ -25,9 +25,33 @@ O script `install.sh` realiza automaticamente:
 - `src/monitor_energia.py` — Daemon principal de monitoramento serial, automação Tuya, Home Assistant e SSH.
 - `ui/app.py` e `ui/templates/index.html` — Painel web (porta `8080`) para configuração, logs, backup e atualização do Arduino.
 - `scripts/atualiza_arduino.sh` — Script auxiliar para compilar e gravar o firmware via `arduino-cli`.
+- `scripts/update-ui.sh` — Atualiza apenas o painel web (`ui/app.py` e `ui/templates/index.html`) no RPi e reinicia `monitor-energia-ui.service`.
 - `systemd/` — Units `systemd` para o daemon e para o painel web.
 - `config/config.example.json` — Modelo de configuração (sem credenciais reais).
 - `install.sh` — Script de provisionamento e instalação de dependências.
+
+## Atualizar Apenas a Interface no RPi
+
+Quando houver atualizações apenas no painel web, execute no Raspberry Pi:
+
+```bash
+sudo bash /opt/sensor-energia/scripts/update-ui.sh
+```
+
+Ou diretamente via `curl`:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/leufrasiojunior/sensor-energia/main/scripts/update-ui.sh | sudo bash
+```
+
+## Testar a Interface Localmente
+
+Para rodar o painel web na sua máquina local usando uma cópia do arquivo de configuração:
+
+```bash
+cp config/config.example.json /tmp/config-dev.json
+MONITOR_CONFIG_PATH=/tmp/config-dev.json FLASK_DEBUG=1 PORT=8080 python3 ui/app.py
+```
 
 ## Configuração
 

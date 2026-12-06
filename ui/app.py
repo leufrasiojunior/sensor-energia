@@ -12,7 +12,7 @@ import tinytuya
 from flask import Flask, render_template, request, jsonify, send_file
 
 app = Flask(__name__)
-CONFIG_PATH = "/etc/monitor-energia/config.json"
+CONFIG_PATH = os.environ.get("MONITOR_CONFIG_PATH", "/etc/monitor-energia/config.json")
 
 INO_TEMPLATE = """// Gerado automaticamente pelo Painel Web Monitor Energia
 const int PINO_SENSOR = {pino_sensor};
@@ -280,12 +280,18 @@ def gerar_backup():
 
 @app.route("/api/status", methods=["GET"])
 def status():
-    svc = subprocess.run(["systemctl", "is-active", "monitor-energia.service"], capture_output=True, text=True)
-    logs = subprocess.run(["journalctl", "-u", "monitor-energia.service", "-n", "25", "--no-pager"], capture_output=True, text=True)
-    return jsonify({
-        "service_status": svc.stdout.strip(),
-        "logs": logs.stdout
-    })
+    try:
+        svc = subprocess.run(["systemctl", "is-active", "monitor-energia.service"], capture_output=True, text=True)
+        logs = subprocess.run(["journalctl", "-u", "monitor-energia.service", "-n", "25", "--no-pager"], capture_output=True, text=True)
+        return jsonify({
+            "service_status": svc.stdout.strip() or "inactive",
+            "logs": logs.stdout
+        })
+    except FileNotFoundError:
+        return jsonify({
+            "service_status": "local-dev",
+            "logs": "[Modo local] systemctl/journalctl não disponíveis neste ambiente."
+        })
 
 
 @app.route("/api/testar-ssh", methods=["POST"])
@@ -331,4 +337,6 @@ def testar_ha():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8080)
+    port = int(os.environ.get("PORT", "8080"))
+    debug = os.environ.get("FLASK_DEBUG", "0").lower() in ("1", "true", "yes")
+    app.run(host="0.0.0.0", port=port, debug=debug)
