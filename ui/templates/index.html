@@ -62,6 +62,15 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
             <span>5. Parâmetros Arduino</span>
           </button>
+
+          <div class="pt-3 pb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Sistema
+          </div>
+
+          <button type="button" data-nav="terminal" onclick="selecionarAba('terminal')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-sm font-medium transition">
+            <span class="w-2 h-2 rounded-full bg-rose-400"></span>
+            <span>Terminal Web</span>
+          </button>
         </nav>
       </div>
 
@@ -314,6 +323,25 @@
         </div>
       </form>
 
+      <!-- TERMINAL WEB (Fallback ttyd) -->
+      <section id="sec-terminal" class="tab-section hidden bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between border-b border-slate-800 pb-3 gap-3">
+          <div>
+            <h3 class="text-lg font-semibold text-rose-400">Terminal Web (ttyd)</h3>
+            <p class="text-xs text-slate-400">Console shell de fallback no Raspberry Pi (porta <code>7681</code>)</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="recarregarTerminal()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-medium transition">
+              Recarregar
+            </button>
+            <a id="link-terminal-direto" href="#" target="_blank" rel="noopener noreferrer" class="px-3 py-2 bg-rose-700 hover:bg-rose-600 text-white rounded-lg text-xs font-semibold transition">
+              Abrir em Nova Aba
+            </a>
+          </div>
+        </div>
+        <iframe id="iframe-terminal" src="about:blank" title="Terminal Web" class="w-full h-[540px] rounded-lg border border-slate-800 bg-black"></iframe>
+      </section>
+
     </main>
   </div>
 
@@ -342,6 +370,10 @@
       arduino: {
         titulo: "5. Parâmetros do Firmware Arduino (.ino)",
         subtitulo: "Parametrização rápida com compilação e gravação automática via USB"
+      },
+      terminal: {
+        titulo: "Terminal Web (Fallback)",
+        subtitulo: "Acesso direto ao shell do Raspberry Pi via ttyd (porta 7681)"
       }
     };
 
@@ -357,10 +389,19 @@
       if (alvo) alvo.classList.remove("hidden");
 
       const barraSalvar = document.getElementById("barra-salvar");
-      if (aba === "home") {
+      if (aba === "home" || aba === "terminal") {
         barraSalvar.classList.add("hidden");
       } else {
         barraSalvar.classList.remove("hidden");
+      }
+
+      if (aba === "terminal") {
+        const urlTerminal = `${window.location.protocol}//${window.location.hostname}:7681`;
+        document.getElementById("link-terminal-direto").href = urlTerminal;
+        const iframe = document.getElementById("iframe-terminal");
+        if (!iframe.getAttribute("src") || iframe.getAttribute("src") === "about:blank") {
+          iframe.src = urlTerminal;
+        }
       }
 
       document.querySelectorAll(".nav-btn").forEach((btn) => {
@@ -684,6 +725,12 @@
         mostrarAlerta(false, "Erro ao iniciar atualização: " + err);
         btn.disabled = false;
       }
+    }
+
+    function recarregarTerminal() {
+      const urlTerminal = `${window.location.protocol}//${window.location.hostname}:7681`;
+      document.getElementById("link-terminal-direto").href = urlTerminal;
+      document.getElementById("iframe-terminal").src = urlTerminal;
     }
 
     selecionarAba("home");

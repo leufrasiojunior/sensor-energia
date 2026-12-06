@@ -1,0 +1,14 @@
+[Unit]
+Description=Terminal Web Fallback (ttyd) - Monitor de Energia
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env ttyd -p 7681 -W bash
+Restart=always
+RestartSec=3
+User=root
+WorkingDirectory=/root
+
+[Install]
+WantedBy=multi-user.target

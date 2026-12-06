@@ -21,6 +21,25 @@ echo "[1/7] Atualizando sistema e instalando dependências base..."
 apt-get update -y
 apt-get install -y python3-pip python3-dev curl unzip git openssh-client
 
+if ! command -v ttyd &> /dev/null; then
+  echo "[1/7] Instalando terminal web (ttyd)..."
+  if ! apt-get install -y ttyd 2>/dev/null; then
+    ARCH="$(uname -m)"
+    case "${ARCH}" in
+      x86_64) TTYD_ARCH="x86_64" ;;
+      aarch64|arm64) TTYD_ARCH="aarch64" ;;
+      armv7l|armhf) TTYD_ARCH="armhf" ;;
+      *) TTYD_ARCH="" ;;
+    esac
+    if [ -n "${TTYD_ARCH}" ]; then
+      curl -fsSL "https://github.com/tsl0922/ttyd/releases/latest/download/ttyd.${TTYD_ARCH}" -o /usr/local/bin/ttyd && chmod +x /usr/local/bin/ttyd || \
+        echo "[AVISO] Não foi possível instalar o ttyd automaticamente."
+    else
+      echo "[AVISO] Arquitetura ${ARCH} não suportada para download automático do ttyd."
+    fi
+  fi
+fi
+
 echo "[2/7] Instalando bibliotecas Python globais..."
 pip3 install pyserial tinytuya flask requests --break-system-packages
 
@@ -63,8 +82,9 @@ fi
 echo "[6/7] Configurando serviços systemd..."
 install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia.service" /etc/systemd/system/monitor-energia.service
 install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia-ui.service" /etc/systemd/system/monitor-energia-ui.service
+install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia-terminal.service" /etc/systemd/system/monitor-energia-terminal.service
 systemctl daemon-reload
-systemctl enable monitor-energia.service monitor-energia-ui.service
+systemctl enable monitor-energia.service monitor-energia-ui.service monitor-energia-terminal.service
 
 echo "[7/7] Configurando SSH, gravando Arduino (se conectado) e iniciando serviços..."
 mkdir -p /root/.ssh && chmod 700 /root/.ssh
@@ -152,12 +172,14 @@ if [ -e /dev/ttyUSB0 ]; then
 fi
 
 systemctl restart monitor-energia.service monitor-energia-ui.service
+systemctl restart monitor-energia-terminal.service || true
 
 echo ""
 echo "=================================================================="
 echo " INSTALAÇÃO CONCLUÍDA COM SUCESSO!"
 echo "=================================================================="
 echo "1. Painel Web disponível em: http://$(hostname -I | awk '{print $1}'):8080"
+echo "   Terminal Web (fallback):  http://$(hostname -I | awk '{print $1}'):7681"
 if [ "${SSH_CONFIGURADO}" = "true" ]; then
   echo "2. SSH sem senha validado para ${PROXMOX_USER}@${PROXMOX_IP}."
 else

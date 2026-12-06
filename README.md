@@ -16,7 +16,7 @@ O script `install.sh` realiza automaticamente:
 3. Instalação do `arduino-cli` e da plataforma `arduino:avr`.
 4. Clone/atualização deste repositório em `/opt/sensor-energia` e cópia dos arquivos para os caminhos do sistema.
 5. Criação de `/etc/monitor-energia/config.json` a partir de `config/config.example.json` (caso ainda não exista).
-6. Configuração e ativação dos serviços `systemd` (`monitor-energia.service` e `monitor-energia-ui.service`).
+6. Configuração e ativação dos serviços `systemd` (`monitor-energia.service`, `monitor-energia-ui.service` e `monitor-energia-terminal.service` com `ttyd` na porta `7681`).
 7. Geração da chave SSH do `root` (se necessário) e gravação do firmware no Arduino caso `/dev/ttyUSB0` esteja conectado.
 
 ## Estrutura do Repositório
