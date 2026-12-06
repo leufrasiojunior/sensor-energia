@@ -2,7 +2,9 @@
 import io
 import json
 import os
+import pty
 import re
+import select
 import shlex
 import shutil
 import subprocess
@@ -302,6 +304,161 @@ def status():
             "service_status": "local-dev",
             "logs": "[Modo local] systemctl/journalctl não disponíveis neste ambiente."
         })
+
+
+SSH_DIR = os.environ.get("MONITOR_SSH_DIR", "/root/.ssh")
+
+
+def _buscar_chave_ssh():
+    for nome in ("id_ed25519.pub", "id_rsa.pub", "id_ecdsa.pub"):
+        pub_path = os.path.join(SSH_DIR, nome)
+        priv_path = pub_path[:-4]
+        if os.path.isfile(pub_path) and os.path.isfile(priv_path):
+            with open(pub_path, "r", encoding="utf-8") as f:
+                return pub_path, f.read().strip()
+    return None, ""
+
+
+def _garantir_chave_ssh():
+    pub_path, pub_key = _buscar_chave_ssh()
+    if pub_path and pub_key:
+        return pub_path, pub_key, False
+
+    os.makedirs(SSH_DIR, mode=0o700, exist_ok=True)
+    os.chmod(SSH_DIR, 0o700)
+    priv_path = os.path.join(SSH_DIR, "id_ed25519")
+    pub_path = priv_path + ".pub"
+    res = subprocess.run(
+        ["ssh-keygen", "-t", "ed25519", "-f", priv_path, "-N", "", "-q"],
+        capture_output=True, text=True
+    )
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout or "Falha ao gerar chave SSH").strip())
+    with open(pub_path, "r", encoding="utf-8") as f:
+        return pub_path, f.read().strip(), True
+
+
+def _instalar_chave_via_pty(alvo: str, pub_key: str, password: str):
+    q_key = shlex.quote(pub_key)
+    remote_cmd = (
+        f"mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
+        f"(grep -qxF {q_key} ~/.ssh/authorized_keys 2>/dev/null || echo {q_key} >> ~/.ssh/authorized_keys) && "
+        f"chmod 600 ~/.ssh/authorized_keys"
+    )
+    cmd = [
+        "ssh", "-o", "StrictHostKeyChecking=no",
+        "-o", "PubkeyAuthentication=no",
+        "-o", "NumberOfPasswordPrompts=1",
+        "-o", "ConnectTimeout=8",
+        alvo, remote_cmd,
+    ]
+    master_fd, slave_fd = pty.openpty()
+    proc = subprocess.Popen(
+        cmd, stdin=slave_fd, stdout=slave_fd, stderr=slave_fd, close_fds=True
+    )
+    os.close(slave_fd)
+
+    saida = bytearray()
+    senha_enviada = False
+    deadline = time.time() + 15
+
+    try:
+        while time.time() < deadline:
+            rlist, _, _ = select.select([master_fd], [], [], 0.3)
+            if rlist:
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                saida.extend(chunk)
+                if not senha_enviada and b"password:" in saida.lower():
+                    os.write(master_fd, (password + "\n").encode("utf-8"))
+                    senha_enviada = True
+            elif proc.poll() is not None:
+                break
+        rc = proc.wait(timeout=5)
+    finally:
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
+    return rc, saida.decode("utf-8", errors="replace").strip()
+
+
+@app.route("/api/ssh-key", methods=["GET", "POST"])
+def ssh_key():
+    try:
+        if request.method == "POST":
+            pub_path, pub_key, gerada = _garantir_chave_ssh()
+            return jsonify({
+                "ok": True,
+                "exists": True,
+                "gerada": gerada,
+                "key_path": pub_path,
+                "public_key": pub_key,
+            })
+        pub_path, pub_key = _buscar_chave_ssh()
+        return jsonify({
+            "ok": True,
+            "exists": bool(pub_path and pub_key),
+            "key_path": pub_path or "",
+            "public_key": pub_key,
+        })
+    except Exception as e:
+        return jsonify({"ok": False, "exists": False, "erro": str(e)}), 500
+
+
+@app.route("/api/instalar-ssh", methods=["POST"])
+def instalar_ssh():
+    body = request.get_json(silent=True) or {}
+    py = ler_config()["python"]
+    ip = (body.get("proxmox_ip") or py.get("proxmox_ip") or "").strip()
+    user = (body.get("proxmox_user") or py.get("proxmox_user") or "").strip()
+    password = body.get("password") or ""
+
+    if not ip or not user:
+        return jsonify({"ok": False, "saida": "Informe o IP e o usuário SSH do servidor alvo."}), 400
+    if not password:
+        return jsonify({"ok": False, "saida": "Informe a senha SSH do servidor alvo para enviar a chave."}), 400
+
+    try:
+        pub_path, pub_key, gerada = _garantir_chave_ssh()
+    except Exception as e:
+        return jsonify({"ok": False, "saida": f"Erro ao preparar chave SSH: {e}"}), 500
+
+    alvo = f"{user}@{ip}"
+    rc, saida_pty = _instalar_chave_via_pty(alvo, pub_key, password)
+    if rc != 0:
+        return jsonify({
+            "ok": False,
+            "key_path": pub_path,
+            "public_key": pub_key,
+            "gerada": gerada,
+            "saida": f"Falha ao enviar chave para {alvo} (código {rc}).\n{saida_pty}",
+        })
+
+    teste = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=5", alvo, "hostname && uptime"],
+        capture_output=True, text=True
+    )
+    msg_chave = "Nova chave Ed25519 gerada" if gerada else f"Chave existente reutilizada ({os.path.basename(pub_path)})"
+    if teste.returncode == 0:
+        return jsonify({
+            "ok": True,
+            "key_path": pub_path,
+            "public_key": pub_key,
+            "gerada": gerada,
+            "saida": f"{msg_chave} e instalada em {alvo}!\nValidação sem senha:\n{teste.stdout.strip()}",
+        })
+    return jsonify({
+        "ok": False,
+        "key_path": pub_path,
+        "public_key": pub_key,
+        "gerada": gerada,
+        "saida": f"{msg_chave} e enviada, mas a validação sem senha falhou:\n{(teste.stdout + teste.stderr).strip()}",
+    })
 
 
 @app.route("/api/testar-ssh", methods=["POST"])
