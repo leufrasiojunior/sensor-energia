@@ -71,6 +71,79 @@ if [ ! -f /root/.ssh/id_ed25519 ]; then
   ssh-keygen -t ed25519 -f /root/.ssh/id_ed25519 -N "" -q
 fi
 
+SSH_CONFIGURADO=false
+DEFAULT_IP="192.168.31.46"
+DEFAULT_USER="root"
+
+if [ -f /etc/monitor-energia/config.json ]; then
+  read -r DEFAULT_IP DEFAULT_USER < <(python3 -c '
+import json
+try:
+    with open("/etc/monitor-energia/config.json", "r", encoding="utf-8") as f:
+        py = json.load(f).get("python", {})
+    print(py.get("proxmox_ip") or "192.168.31.46", py.get("proxmox_user") or "root")
+except Exception:
+    print("192.168.31.46 root")
+') || true
+fi
+
+RESP_SSH="n"
+if [ -r /dev/tty ]; then
+  read -r -p "Deseja configurar e enviar a chave pública SSH para o servidor agora? [S/n]: " RESP_SSH </dev/tty || RESP_SSH="n"
+fi
+RESP_SSH="${RESP_SSH:-S}"
+
+if [[ "${RESP_SSH}" =~ ^[SsYy]$ ]]; then
+  read -r -p "IP do servidor Proxmox [${DEFAULT_IP}]: " INPUT_IP </dev/tty || INPUT_IP=""
+  PROXMOX_IP="${INPUT_IP:-$DEFAULT_IP}"
+
+  read -r -p "Usuário SSH [${DEFAULT_USER}]: " INPUT_USER </dev/tty || INPUT_USER=""
+  PROXMOX_USER="${INPUT_USER:-$DEFAULT_USER}"
+
+  if [ "${PROXMOX_IP}" != "${DEFAULT_IP}" ] || [ "${PROXMOX_USER}" != "${DEFAULT_USER}" ]; then
+    python3 -c '
+import json, sys
+path, ip, user = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+data.setdefault("python", {})
+data["python"]["proxmox_ip"] = ip
+data["python"]["proxmox_user"] = user
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+' /etc/monitor-energia/config.json "${PROXMOX_IP}" "${PROXMOX_USER}" && \
+      echo "[CONFIG] Atualizado proxmox_ip=${PROXMOX_IP} e proxmox_user=${PROXMOX_USER} em /etc/monitor-energia/config.json." || \
+      echo "[AVISO] Não foi possível atualizar /etc/monitor-energia/config.json."
+  fi
+
+  echo "[SSH] Enviando chave pública para ${PROXMOX_USER}@${PROXMOX_IP} (digite a senha se solicitado)..."
+  if ssh-copy-id -o StrictHostKeyChecking=no -i /root/.ssh/id_ed25519.pub "${PROXMOX_USER}@${PROXMOX_IP}"; then
+    echo "[SSH] Validando conexão SSH sem senha..."
+    if ssh -o BatchMode=yes -o ConnectTimeout=5 "${PROXMOX_USER}@${PROXMOX_IP}" "hostname && uptime"; then
+      echo "[SSH] Autenticação sem senha configurada e validada com sucesso!"
+      SSH_CONFIGURADO=true
+    else
+      echo "[AVISO] A chave foi enviada, mas a validação sem senha falhou."
+    fi
+  else
+    echo "[AVISO] Não foi possível enviar a chave SSH agora (servidor offline ou senha incorreta)."
+  fi
+else
+  PROXMOX_IP="${DEFAULT_IP}"
+  PROXMOX_USER="${DEFAULT_USER}"
+  echo "[SSH] Configuração automática pulada pelo usuário."
+fi
+
+if [ "${SSH_CONFIGURADO}" != "true" ]; then
+  echo ""
+  echo "[AVISO] Configure a chave SSH manualmente depois:"
+  echo "  Chave pública (/root/.ssh/id_ed25519.pub):"
+  cat /root/.ssh/id_ed25519.pub
+  echo "  Comando manual:"
+  echo "  ssh-copy-id -i /root/.ssh/id_ed25519.pub ${PROXMOX_USER}@${PROXMOX_IP}"
+  echo ""
+fi
+
 if [ -e /dev/ttyUSB0 ]; then
   echo "[ARDUINO] Placa detectada em /dev/ttyUSB0. Compilando e gravando firmware..."
   arduino-cli compile --fqbn arduino:avr:nano "${SKETCH_DIR}" || true
@@ -84,10 +157,14 @@ echo "=================================================================="
 echo " INSTALAÇÃO CONCLUÍDA COM SUCESSO!"
 echo "=================================================================="
 echo "1. Painel Web disponível em: http://$(hostname -I | awk '{print $1}'):8080"
-echo "2. Autorize esta chave pública SSH no Proxmox (authorized_keys):"
-echo ""
-cat /root/.ssh/id_ed25519.pub
-echo ""
+if [ "${SSH_CONFIGURADO}" = "true" ]; then
+  echo "2. SSH sem senha validado para ${PROXMOX_USER}@${PROXMOX_IP}."
+else
+  echo "2. Autorize esta chave pública SSH no Proxmox (authorized_keys):"
+  echo ""
+  cat /root/.ssh/id_ed25519.pub
+  echo ""
+fi
 echo "3. Restaure seu backup (.zip) copiando o config.json para /etc/monitor-energia/config.json"
 echo "   ou preencha a Local Key do Tuya e o Token do HA direto pelo painel web."
 echo "=================================================================="
