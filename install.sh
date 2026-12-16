@@ -185,9 +185,9 @@ with open(path, "w", encoding="utf-8") as f:
     fi
 
     echo "[SSH] Enviando chave pública para ${PROXMOX_USER}@${PROXMOX_IP} (digite a senha se solicitado)..."
-    if env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "ssh-copy-id -o StrictHostKeyChecking=no -o UserKnownHostsFile='${SSH_DIR}/known_hosts' -i '${SSH_DIR}/id_ed25519.pub' '${PROXMOX_USER}@${PROXMOX_IP}'"; then
+    if sudo -H -u "${APP_USER}" ssh-copy-id -o StrictHostKeyChecking=no -o UserKnownHostsFile="${SSH_DIR}/known_hosts" -i "${SSH_DIR}/id_ed25519.pub" "${PROXMOX_USER}@${PROXMOX_IP}" </dev/tty; then
       echo "[SSH] Validando conexão SSH sem senha..."
-      if env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "ssh -i '${SSH_DIR}/id_ed25519' -o UserKnownHostsFile='${SSH_DIR}/known_hosts' -o BatchMode=yes -o ConnectTimeout=5 '${PROXMOX_USER}@${PROXMOX_IP}' 'hostname && uptime'"; then
+      if sudo -H -u "${APP_USER}" ssh -i "${SSH_DIR}/id_ed25519" -o UserKnownHostsFile="${SSH_DIR}/known_hosts" -o BatchMode=yes -o ConnectTimeout=5 "${PROXMOX_USER}@${PROXMOX_IP}" "hostname && uptime"; then
         echo "[SSH] Autenticação sem senha configurada e validada com sucesso!"
         SSH_CONFIGURADO=true
       else
@@ -213,8 +213,8 @@ fi
 
 if [ -e /dev/ttyUSB0 ]; then
   echo "[ARDUINO] Placa detectada em /dev/ttyUSB0. Compilando e gravando firmware..."
-  env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "arduino-cli compile --fqbn arduino:avr:nano '${SKETCH_DIR}'" || true
-  env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "arduino-cli upload -p /dev/ttyUSB0 --fqbn arduino:avr:nano '${SKETCH_DIR}'" || true
+  (cd "${APP_HOME}" && sudo -H -u "${APP_USER}" arduino-cli compile --fqbn arduino:avr:nano "${SKETCH_DIR}") || true
+  (cd "${APP_HOME}" && sudo -H -u "${APP_USER}" arduino-cli upload -p /dev/ttyUSB0 --fqbn arduino:avr:nano "${SKETCH_DIR}") || true
 fi
 
 systemctl restart monitor-energia.service monitor-energia-ui.service
