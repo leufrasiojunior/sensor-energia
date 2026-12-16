@@ -614,12 +614,13 @@ def check_update():
         return jsonify({"ok": False, "update_available": False, "erro": f"Repositório git não encontrado em {REPO_DIR}"})
 
     try:
+        git_base = ["git", "-c", f"safe.directory={REPO_DIR}", "-C", REPO_DIR]
         local_res = subprocess.run(
-            ["git", "-C", REPO_DIR, "rev-parse", "--short", "HEAD"],
+            git_base + ["rev-parse", "--short", "HEAD"],
             capture_output=True, text=True, timeout=5
         )
         remote_res = subprocess.run(
-            ["git", "-C", REPO_DIR, "ls-remote", "origin", "refs/heads/main"],
+            git_base + ["ls-remote", "origin", "refs/heads/main"],
             capture_output=True, text=True, timeout=8
         )
         if local_res.returncode != 0 or remote_res.returncode != 0:
@@ -638,12 +639,12 @@ def check_update():
 
         if update_available:
             fetch_res = subprocess.run(
-                ["git", "-C", REPO_DIR, "fetch", "--depth", "10", "origin", "main"],
+                git_base + ["fetch", "--depth", "10", "origin", "main"],
                 capture_output=True, text=True, timeout=12
             )
             if fetch_res.returncode == 0:
                 diff_res = subprocess.run(
-                    ["git", "-C", REPO_DIR, "diff", "--name-only", "HEAD..FETCH_HEAD"],
+                    git_base + ["diff", "--name-only", "HEAD..FETCH_HEAD"],
                     capture_output=True, text=True, timeout=5
                 )
                 for arq in diff_res.stdout.splitlines():
@@ -657,7 +658,7 @@ def check_update():
                         componentes["scripts"] = True
 
                 log_res = subprocess.run(
-                    ["git", "-C", REPO_DIR, "log", "--oneline", "-n", "5", "HEAD..FETCH_HEAD"],
+                    git_base + ["log", "--oneline", "-n", "5", "HEAD..FETCH_HEAD"],
                     capture_output=True, text=True, timeout=5
                 )
                 novos_commits = [ln.strip() for ln in log_res.stdout.splitlines() if ln.strip()]
@@ -706,7 +707,7 @@ def _gravar_firmware_github(cfg: dict):
 
     repo_ino = os.path.join(REPO_DIR, "arduino", "sensor_energia", "sensor_energia.ino")
     if os.path.isdir(os.path.join(REPO_DIR, ".git")):
-        subprocess.run(["git", "-C", REPO_DIR, "pull", "--ff-only", "origin", "main"], capture_output=True, text=True)
+        subprocess.run(["git", "-c", f"safe.directory={REPO_DIR}", "-C", REPO_DIR, "pull", "--ff-only", "origin", "main"], capture_output=True, text=True)
     if os.path.isfile(repo_ino) and os.path.isdir(sketch_dir):
         shutil.copy2(repo_ino, os.path.join(sketch_dir, os.path.basename(sketch_dir) + ".ino"))
 

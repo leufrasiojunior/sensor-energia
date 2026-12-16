@@ -817,6 +817,21 @@
       }
     }
 
+    function _setBadgesErro(msg) {
+      ["upd-badge-ui", "upd-badge-daemon", "upd-badge-arduino", "upd-badge-scripts"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = "Erro ao verificar";
+        el.title = msg || "";
+        el.className = "px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-rose-950 text-rose-300 border border-rose-800";
+      });
+      const commitsEl = document.getElementById("upd-commits");
+      if (commitsEl && msg) {
+        commitsEl.textContent = "Erro ao verificar atualizações:\n" + msg;
+        commitsEl.classList.remove("hidden");
+      }
+    }
+
     async function verificarAtualizacao(force = false) {
       const badge = document.getElementById("badge-versao");
       const btn = document.getElementById("btn-atualizar-ui");
@@ -824,9 +839,13 @@
         const res = await fetch(force ? "/api/check-update?force=1" : "/api/check-update");
         const data = await res.json();
         if (!data.ok) {
+          const msgErro = data.erro || "Não foi possível verificar atualização";
           badge.textContent = "v. offline";
-          badge.title = data.erro || "Não foi possível verificar atualização";
+          badge.title = msgErro;
           btn.classList.add("hidden");
+          document.getElementById("upd-local-commit").textContent = "erro";
+          document.getElementById("upd-remote-commit").textContent = "erro";
+          _setBadgesErro(msgErro);
           return;
         }
         document.getElementById("upd-local-commit").textContent = data.local_commit;
@@ -859,6 +878,7 @@
         }
       } catch (err) {
         badge.textContent = "v. erro";
+        _setBadgesErro(String(err));
       }
     }
 
