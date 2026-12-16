@@ -76,6 +76,11 @@
             <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
             <span>Backup &amp; Restauração</span>
           </button>
+
+          <button type="button" data-nav="updates" onclick="selecionarAba('updates')" class="nav-btn w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-left text-sm font-medium transition">
+            <span class="w-2 h-2 rounded-full bg-teal-400"></span>
+            <span>Atualizações</span>
+          </button>
         </nav>
       </div>
 
@@ -379,6 +384,84 @@
         </div>
       </section>
 
+      <!-- ATUALIZAÇÕES INTELIGENTES -->
+      <section id="sec-updates" class="tab-section hidden space-y-6">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+            <div>
+              <h3 class="text-lg font-semibold text-teal-400">Central de Atualizações</h3>
+              <p class="text-xs text-slate-400">
+                Commit local: <code id="upd-local-commit">...</code> |
+                Remoto (GitHub): <code id="upd-remote-commit">...</code>
+              </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="verificarAtualizacao(true)" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-medium transition">
+                Verificar Agora
+              </button>
+              <button type="button" onclick="atualizarComponente('all')" class="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold shadow transition">
+                Atualizar Tudo
+              </button>
+            </div>
+          </div>
+          <pre id="upd-commits" class="hidden bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-amber-300 font-mono overflow-x-auto"></pre>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-base font-semibold text-slate-100">Interface Web (UI)</h4>
+                <span id="upd-badge-ui" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 text-slate-300">Verificando...</span>
+              </div>
+              <p class="text-xs text-slate-400">Atualiza <code>ui/app.py</code> e <code>index.html</code> e reinicia o painel web.</p>
+            </div>
+            <button type="button" onclick="atualizarComponente('ui')" class="w-full px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg text-xs font-semibold transition">
+              Atualizar Interface
+            </button>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-base font-semibold text-slate-100">Daemon Python</h4>
+                <span id="upd-badge-daemon" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 text-slate-300">Verificando...</span>
+              </div>
+              <p class="text-xs text-slate-400">Atualiza <code>monitor_energia.py</code> e reinicia <code>monitor-energia.service</code>.</p>
+            </div>
+            <button type="button" onclick="atualizarComponente('daemon')" class="w-full px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg text-xs font-semibold transition">
+              Atualizar Daemon
+            </button>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-base font-semibold text-slate-100">Firmware Arduino</h4>
+                <span id="upd-badge-arduino" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 text-slate-300">Verificando...</span>
+              </div>
+              <p class="text-xs text-slate-400">Baixa o <code>.hex</code> compilado do GitHub Actions (ou compila local) e grava via USB.</p>
+            </div>
+            <button type="button" onclick="atualizarComponente('arduino')" class="w-full px-4 py-2 bg-orange-700 hover:bg-orange-600 text-white rounded-lg text-xs font-semibold transition">
+              Baixar e Gravar Firmware
+            </button>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <h4 class="text-base font-semibold text-slate-100">Serviços &amp; Scripts</h4>
+                <span id="upd-badge-scripts" class="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-800 text-slate-300">Verificando...</span>
+              </div>
+              <p class="text-xs text-slate-400">Atualiza units <code>systemd</code> e scripts auxiliares em <code>/usr/local/bin</code>.</p>
+            </div>
+            <button type="button" onclick="atualizarComponente('scripts')" class="w-full px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 rounded-lg text-xs font-semibold transition">
+              Atualizar Serviços &amp; Scripts
+            </button>
+          </div>
+        </div>
+      </section>
+
     </main>
   </div>
 
@@ -415,6 +498,10 @@
       backup: {
         titulo: "Backup & Restauração",
         subtitulo: "Exporte ou restaure um arquivo .zip com configurações e arquivos do sistema"
+      },
+      updates: {
+        titulo: "Central de Atualizações",
+        subtitulo: "Atualize Interface, Daemon, Firmware Arduino (.hex) ou Scripts de forma independente"
       }
     };
 
@@ -430,7 +517,7 @@
       if (alvo) alvo.classList.remove("hidden");
 
       const barraSalvar = document.getElementById("barra-salvar");
-      if (aba === "home" || aba === "terminal" || aba === "backup") {
+      if (aba === "home" || aba === "terminal" || aba === "backup" || aba === "updates") {
         barraSalvar.classList.add("hidden");
       } else {
         barraSalvar.classList.remove("hidden");
@@ -718,6 +805,18 @@
       mostrarAlerta(data.ok, "Teste Home Assistant:\n" + data.saida);
     }
 
+    function _setBadgeComponente(id, pendente) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      if (pendente) {
+        el.textContent = "Atualização disponível";
+        el.className = "px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-950 text-amber-300 border border-amber-700";
+      } else {
+        el.textContent = "Em dia";
+        el.className = "px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-950 text-emerald-300 border border-emerald-800";
+      }
+    }
+
     async function verificarAtualizacao(force = false) {
       const badge = document.getElementById("badge-versao");
       const btn = document.getElementById("btn-atualizar-ui");
@@ -730,6 +829,23 @@
           btn.classList.add("hidden");
           return;
         }
+        document.getElementById("upd-local-commit").textContent = data.local_commit;
+        document.getElementById("upd-remote-commit").textContent = data.remote_commit;
+
+        const comps = data.componentes || {};
+        _setBadgeComponente("upd-badge-ui", !!comps.ui);
+        _setBadgeComponente("upd-badge-daemon", !!comps.daemon);
+        _setBadgeComponente("upd-badge-arduino", !!comps.arduino);
+        _setBadgeComponente("upd-badge-scripts", !!comps.scripts);
+
+        const commitsEl = document.getElementById("upd-commits");
+        if (data.novos_commits && data.novos_commits.length > 0) {
+          commitsEl.textContent = "Novos commits:\n" + data.novos_commits.join("\n");
+          commitsEl.classList.remove("hidden");
+        } else {
+          commitsEl.classList.add("hidden");
+        }
+
         if (data.update_available) {
           badge.textContent = `${data.local_commit} → ${data.remote_commit}`;
           badge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono bg-amber-950 text-amber-300 border border-amber-700";
@@ -743,6 +859,37 @@
         }
       } catch (err) {
         badge.textContent = "v. erro";
+      }
+    }
+
+    async function atualizarComponente(comp) {
+      const nomes = {
+        ui: "Interface Web",
+        daemon: "Daemon Python",
+        arduino: "Firmware Arduino",
+        scripts: "Serviços & Scripts",
+        all: "Todos os componentes"
+      };
+      if (!confirm(`Deseja atualizar: ${nomes[comp] || comp}?`)) return;
+      mostrarAlerta(true, `Atualizando ${nomes[comp] || comp}...`);
+      try {
+        const res = await fetch("/api/atualizar-componente", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ componente: comp })
+        });
+        const data = await res.json();
+        mostrarAlerta(data.ok, `${data.mensagem}${data.detalhes ? "\n\n" + data.detalhes : ""}`);
+        if (data.ok) {
+          if (data.ui_reiniciando) {
+            setTimeout(() => location.reload(), 4500);
+          } else {
+            await verificarAtualizacao(true);
+            atualizarLogs();
+          }
+        }
+      } catch (err) {
+        mostrarAlerta(false, "Erro ao atualizar componente: " + err);
       }
     }
 

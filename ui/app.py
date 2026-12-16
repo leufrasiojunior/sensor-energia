@@ -632,17 +632,155 @@ def check_update():
         if not remote_commit:
             return jsonify({"ok": False, "update_available": False, "erro": "Branch main não encontrada no remoto."})
 
+        update_available = local_commit != remote_commit
+        componentes = {"ui": False, "daemon": False, "arduino": False, "scripts": False}
+        novos_commits = []
+
+        if update_available:
+            fetch_res = subprocess.run(
+                ["git", "-C", REPO_DIR, "fetch", "--depth", "10", "origin", "main"],
+                capture_output=True, text=True, timeout=12
+            )
+            if fetch_res.returncode == 0:
+                diff_res = subprocess.run(
+                    ["git", "-C", REPO_DIR, "diff", "--name-only", "HEAD..FETCH_HEAD"],
+                    capture_output=True, text=True, timeout=5
+                )
+                for arq in diff_res.stdout.splitlines():
+                    if arq.startswith("ui/"):
+                        componentes["ui"] = True
+                    elif arq.startswith("src/"):
+                        componentes["daemon"] = True
+                    elif arq.startswith("arduino/"):
+                        componentes["arduino"] = True
+                    elif arq.startswith(("scripts/", "systemd/", "install.sh")):
+                        componentes["scripts"] = True
+
+                log_res = subprocess.run(
+                    ["git", "-C", REPO_DIR, "log", "--oneline", "-n", "5", "HEAD..FETCH_HEAD"],
+                    capture_output=True, text=True, timeout=5
+                )
+                novos_commits = [ln.strip() for ln in log_res.stdout.splitlines() if ln.strip()]
+
         payload = {
             "ok": True,
             "local_commit": local_commit,
             "remote_commit": remote_commit,
-            "update_available": local_commit != remote_commit,
+            "update_available": update_available,
+            "componentes": componentes,
+            "novos_commits": novos_commits,
         }
         _UPDATE_CACHE["ts"] = now
         _UPDATE_CACHE["data"] = payload
         return jsonify(payload)
     except Exception as e:
         return jsonify({"ok": False, "update_available": False, "erro": str(e)})
+
+
+def _gravar_firmware_github(cfg: dict):
+    py = cfg["python"]
+    ard = cfg["arduino"]
+    fqbn = ard.get("fqbn", "arduino:avr:nano")
+    porta = py.get("porta_serial", "/dev/ttyUSB0")
+    sketch_dir = ard.get("sketch_dir", "/var/lib/monitor-energia/sensor_energia")
+
+    mapa_hex = {
+        "arduino:avr:nano": "sensor_energia-nano.hex",
+        "arduino:avr:nano:cpu=atmega328old": "sensor_energia-nano-old.hex",
+        "arduino:avr:uno": "sensor_energia-uno.hex",
+    }
+    hex_name = mapa_hex.get(fqbn)
+    hex_path = "/tmp/sensor_energia_github.hex"
+    usou_hex = False
+
+    if hex_name:
+        url = f"https://github.com/leufrasiojunior/sensor-energia/releases/download/firmware-latest/{hex_name}"
+        try:
+            r = requests.get(url, timeout=15)
+            if r.status_code == 200 and len(r.content) > 100:
+                with open(hex_path, "wb") as f:
+                    f.write(r.content)
+                usou_hex = True
+        except Exception:
+            usou_hex = False
+
+    repo_ino = os.path.join(REPO_DIR, "arduino", "sensor_energia", "sensor_energia.ino")
+    if os.path.isdir(os.path.join(REPO_DIR, ".git")):
+        subprocess.run(["git", "-C", REPO_DIR, "pull", "--ff-only", "origin", "main"], capture_output=True, text=True)
+    if os.path.isfile(repo_ino) and os.path.isdir(sketch_dir):
+        shutil.copy2(repo_ino, os.path.join(sketch_dir, os.path.basename(sketch_dir) + ".ino"))
+
+    prefixo_ctl = "" if os.geteuid() == 0 else "sudo -n "
+    if usou_hex:
+        cmd_upload = f"arduino-cli upload -p {shlex.quote(porta)} --fqbn {shlex.quote(fqbn)} -i {shlex.quote(hex_path)}"
+        origem = f"binário pré-compilado do GitHub ({hex_name})"
+    else:
+        cmd_upload = (
+            f"arduino-cli compile --fqbn {shlex.quote(fqbn)} {shlex.quote(sketch_dir)} && "
+            f"arduino-cli upload -p {shlex.quote(porta)} --fqbn {shlex.quote(fqbn)} {shlex.quote(sketch_dir)}"
+        )
+        origem = "compilação local do .ino"
+
+    cmd = [
+        "bash", "-c",
+        f"{prefixo_ctl}systemctl stop monitor-energia.service && "
+        f"{cmd_upload} && "
+        f"{prefixo_ctl}systemctl start monitor-energia.service"
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    subprocess.run(_systemctl_cmd("start", "monitor-energia.service"), check=False)
+    if res.returncode == 0:
+        return True, f"Firmware gravado com sucesso via {origem}!", (res.stdout or "").strip()
+    return False, f"Falha ao gravar firmware ({origem}).", (res.stdout + "\n" + res.stderr).strip()
+
+
+@app.route("/api/atualizar-componente", methods=["POST"])
+def atualizar_componente():
+    body = request.get_json(silent=True) or {}
+    comp = (body.get("componente") or "").strip()
+    if comp not in ("ui", "daemon", "arduino", "scripts", "all"):
+        return jsonify({"ok": False, "mensagem": "Componente inválido."}), 400
+
+    _UPDATE_CACHE["ts"] = 0.0
+    _UPDATE_CACHE["data"] = None
+
+    if comp == "arduino":
+        ok, msg, det = _gravar_firmware_github(ler_config())
+        return jsonify({"ok": ok, "ui_reiniciando": False, "mensagem": msg, "detalhes": det}), (200 if ok else 500)
+
+    script_path = "/usr/local/bin/update-componente.sh" if os.path.isfile("/usr/local/bin/update-componente.sh") else os.path.join(REPO_DIR, "scripts", "update-componente.sh")
+    if not os.path.isfile(script_path):
+        return jsonify({"ok": False, "mensagem": f"Script não encontrado em {script_path}"}), 404
+
+    if os.geteuid() != 0:
+        chk = subprocess.run(["sudo", "-n", "-l", script_path, comp], capture_output=True, text=True)
+        if chk.returncode != 0:
+            return jsonify({"ok": False, "mensagem": f"Permissão sudo não configurada para '{comp}'. Rode o install.sh uma vez."}), 403
+        cmd = ["sudo", "-n", script_path, comp]
+    else:
+        cmd = ["bash", script_path, comp]
+
+    if comp in ("ui", "all"):
+        cmd_str = "sleep 1 && " + " ".join(shlex.quote(c) for c in cmd)
+        subprocess.Popen(
+            ["bash", "-c", cmd_str],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return jsonify({
+            "ok": True,
+            "ui_reiniciando": True,
+            "mensagem": f"Atualização de '{comp}' iniciada! Reiniciando o painel web...",
+        })
+
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    return jsonify({
+        "ok": res.returncode == 0,
+        "ui_reiniciando": False,
+        "mensagem": f"Componente '{comp}' atualizado!" if res.returncode == 0 else f"Erro ao atualizar '{comp}'.",
+        "detalhes": (res.stdout + "\n" + res.stderr).strip(),
+    }), (200 if res.returncode == 0 else 500)
 
 
 @app.route("/api/atualizar-ui", methods=["POST"])

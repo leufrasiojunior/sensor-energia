@@ -1,0 +1,48 @@
+name: Build Arduino Firmware
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "arduino/**"
+      - ".github/workflows/build-arduino.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install arduino-cli and AVR core
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh
+          arduino-cli core update-index
+          arduino-cli core install arduino:avr
+
+      - name: Compile firmware variants
+        run: |
+          mkdir -p dist
+          arduino-cli compile --fqbn arduino:avr:nano --output-dir dist/nano arduino/sensor_energia
+          cp dist/nano/sensor_energia.ino.hex dist/sensor_energia-nano.hex
+
+          arduino-cli compile --fqbn arduino:avr:nano:cpu=atmega328old --output-dir dist/nano-old arduino/sensor_energia
+          cp dist/nano-old/sensor_energia.ino.hex dist/sensor_energia-nano-old.hex
+
+          arduino-cli compile --fqbn arduino:avr:uno --output-dir dist/uno arduino/sensor_energia
+          cp dist/uno/sensor_energia.ino.hex dist/sensor_energia-uno.hex
+
+      - name: Publish firmware-latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: firmware-latest
+          name: "Firmware Arduino (Última Compilação)"
+          body: "Binários `.hex` compilados automaticamente a partir de `arduino/sensor_energia/sensor_energia.ino` (commit `${{ github.sha }}`)."
+          files: |
+            dist/sensor_energia-nano.hex
+            dist/sensor_energia-nano-old.hex
+            dist/sensor_energia-uno.hex
