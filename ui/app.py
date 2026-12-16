@@ -27,8 +27,11 @@ _UPDATE_CACHE = {"ts": 0.0, "data": None}
 UPDATE_CACHE_TTL = 300
 
 INO_TEMPLATE = """// Gerado automaticamente pelo Painel Web Monitor Energia
+#include <string.h>
+
 const int PINO_SENSOR = {pino_sensor};
 const unsigned long DEBOUNCE_MS = {debounce_ms};
+const unsigned long AMOSTRAGEM_MS = 25;
 const unsigned long HEARTBEAT_MS = 30000;
 const int ESTADO_ONLINE = {estado_online};
 
@@ -36,6 +39,31 @@ int estadoEstavel = {estado_online};
 int ultimaLeitura = {estado_online};
 unsigned long ultimoTempoMudanca = 0;
 unsigned long ultimoHeartbeat = 0;
+unsigned long ultimaAmostragem = 0;
+
+char cmdBuffer[24];
+byte cmdIdx = 0;
+
+void processarSerial() {{
+  while (Serial.available() > 0) {{
+    char c = (char)Serial.read();
+    if (c == '\\n' || c == '\\r') {{
+      if (cmdIdx > 0) {{
+        cmdBuffer[cmdIdx] = '\\0';
+        if (strcmp(cmdBuffer, "PING") == 0) {{
+          Serial.println("PONG");
+        }} else if (strcmp(cmdBuffer, "STATUS?") == 0) {{
+          Serial.println(estadoEstavel == ESTADO_ONLINE ? "STATUS:ONLINE" : "STATUS:OFFLINE");
+        }}
+        cmdIdx = 0;
+      }}
+    }} else if (cmdIdx < (sizeof(cmdBuffer) - 1)) {{
+      cmdBuffer[cmdIdx++] = c;
+    }} else {{
+      cmdIdx = 0;
+    }}
+  }}
+}}
 
 void setup() {{
   Serial.begin({baud_rate});
@@ -43,27 +71,36 @@ void setup() {{
   delay(2000);
   estadoEstavel = digitalRead(PINO_SENSOR);
   ultimaLeitura = estadoEstavel;
-  ultimoHeartbeat = millis();
+  unsigned long agora = millis();
+  ultimoTempoMudanca = agora;
+  ultimoHeartbeat = agora;
+  ultimaAmostragem = agora;
   Serial.println(estadoEstavel == ESTADO_ONLINE ? "STATUS:ONLINE" : "STATUS:OFFLINE");
 }}
 
 void loop() {{
+  processarSerial();
+
   unsigned long agora = millis();
-  int leituraAtual = digitalRead(PINO_SENSOR);
 
-  if (leituraAtual != ultimaLeitura) {{
-    ultimoTempoMudanca = agora;
-    ultimaLeitura = leituraAtual;
-  }}
+  if ((agora - ultimaAmostragem) >= AMOSTRAGEM_MS) {{
+    ultimaAmostragem = agora;
+    int leituraAtual = digitalRead(PINO_SENSOR);
 
-  if ((agora - ultimoTempoMudanca) > DEBOUNCE_MS) {{
-    if (leituraAtual != estadoEstavel) {{
-      estadoEstavel = leituraAtual;
-      ultimoHeartbeat = agora;
-      if (estadoEstavel == ESTADO_ONLINE) {{
-        Serial.println("EVENTO:RETORNO");
-      }} else {{
-        Serial.println("EVENTO:QUEDA");
+    if (leituraAtual != ultimaLeitura) {{
+      ultimoTempoMudanca = agora;
+      ultimaLeitura = leituraAtual;
+    }}
+
+    if ((agora - ultimoTempoMudanca) >= DEBOUNCE_MS) {{
+      if (leituraAtual != estadoEstavel) {{
+        estadoEstavel = leituraAtual;
+        ultimoHeartbeat = agora;
+        if (estadoEstavel == ESTADO_ONLINE) {{
+          Serial.println("EVENTO:RETORNO");
+        }} else {{
+          Serial.println("EVENTO:QUEDA");
+        }}
       }}
     }}
   }}
