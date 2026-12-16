@@ -26,6 +26,6 @@
     "usar_pullup": true,
     "energia_ativa_em_high": true,
     "fqbn": "arduino:avr:nano",
-    "sketch_dir": "/home/leonald/sensor_energia"
+    "sketch_dir": "/var/lib/monitor-energia/sensor_energia"
   }
 }

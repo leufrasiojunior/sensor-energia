@@ -7,8 +7,9 @@ Type=simple
 ExecStart=/usr/bin/env ttyd -p 7681 -W bash
 Restart=always
 RestartSec=3
-User=root
-WorkingDirectory=/root
+User=monitor-energia
+Group=monitor-energia
+WorkingDirectory=/var/lib/monitor-energia
 
 [Install]
 WantedBy=multi-user.target

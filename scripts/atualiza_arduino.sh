@@ -3,7 +3,7 @@ set -euo pipefail
 
 # --- CONFIGURAÇÕES ---
 SERVICO="monitor-energia.service"
-SKETCH_DIR="/home/leonald/sensor_energia"
+SKETCH_DIR="/var/lib/monitor-energia/sensor_energia"
 PORTA="/dev/ttyUSB0"
 FQBN="arduino:avr:nano" # Use arduino:avr:nano:cpu=atmega328old para clones CH340 antigos ou arduino:avr:uno para Uno
 

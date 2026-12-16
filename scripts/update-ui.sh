@@ -24,6 +24,9 @@ mkdir -p /opt/monitor-energia-ui/templates
 install -m 755 "${INSTALL_REPO_DIR}/ui/app.py" /opt/monitor-energia-ui/app.py
 install -m 644 "${INSTALL_REPO_DIR}/ui/templates/index.html" /opt/monitor-energia-ui/templates/index.html
 install -m 755 "${INSTALL_REPO_DIR}/scripts/update-ui.sh" /usr/local/bin/update-ui.sh
+if id monitor-energia &> /dev/null; then
+  chown -R monitor-energia:monitor-energia /opt/monitor-energia-ui
+fi
 
 echo "[3/3] Reiniciando monitor-energia-ui.service..."
 systemctl restart monitor-energia-ui.service

@@ -8,7 +8,8 @@ Type=simple
 ExecStart=/usr/bin/python3 -u /usr/local/bin/monitor_energia.py
 Restart=always
 RestartSec=5
-User=root
+User=monitor-energia
+Group=monitor-energia
 
 [Install]
 WantedBy=multi-user.target

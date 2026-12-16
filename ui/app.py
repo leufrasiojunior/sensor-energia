@@ -110,16 +110,22 @@ def sincronizar_ino_para_config(codigo_ino: str, cfg: dict) -> list:
     return alterados
 
 
+def _systemctl_cmd(*args):
+    base = ["systemctl"] if os.geteuid() == 0 else ["sudo", "-n", "systemctl"]
+    return base + list(args)
+
+
 def compilar_e_gravar_arduino(fqbn: str, porta: str, sketch_dir: str):
+    prefixo_ctl = "" if os.geteuid() == 0 else "sudo -n "
     cmd = [
         "bash", "-c",
-        f"systemctl stop monitor-energia.service && "
-        f"arduino-cli compile --fqbn {fqbn} {sketch_dir} && "
-        f"arduino-cli upload -p {porta} --fqbn {fqbn} {sketch_dir} && "
-        f"systemctl start monitor-energia.service"
+        f"{prefixo_ctl}systemctl stop monitor-energia.service && "
+        f"arduino-cli compile --fqbn {shlex.quote(fqbn)} {shlex.quote(sketch_dir)} && "
+        f"arduino-cli upload -p {shlex.quote(porta)} --fqbn {shlex.quote(fqbn)} {shlex.quote(sketch_dir)} && "
+        f"{prefixo_ctl}systemctl start monitor-energia.service"
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
-    subprocess.run(["systemctl", "start", "monitor-energia.service"], check=False)
+    subprocess.run(_systemctl_cmd("start", "monitor-energia.service"), check=False)
     return res
 
 
@@ -178,7 +184,7 @@ def update_config():
 
     elif python_mudou:
         logs_execucao.append("Variáveis do Python alteradas. Reiniciando monitor-energia.service...")
-        res = subprocess.run(["systemctl", "restart", "monitor-energia.service"], capture_output=True, text=True)
+        res = subprocess.run(_systemctl_cmd("restart", "monitor-energia.service"), capture_output=True, text=True)
         if res.returncode != 0:
             return jsonify({"ok": False, "mensagem": "Erro ao reiniciar serviço", "detalhes": res.stderr}), 500
         logs_execucao.append("Serviço reiniciado com sucesso.")
@@ -352,12 +358,13 @@ def restaurar_backup():
             "mensagem": "Nenhum arquivo compatível encontrado no backup para restaurar."
         }), 400
 
-    if os.geteuid() == 0:
-        subprocess.run(["systemctl", "daemon-reload"], check=False)
-        subprocess.run(["systemctl", "restart", "monitor-energia.service"], check=False)
+    if shutil.which("systemctl"):
+        subprocess.run(_systemctl_cmd("daemon-reload"), check=False)
+        subprocess.run(_systemctl_cmd("restart", "monitor-energia.service"), check=False)
         if ui_alterada:
+            restart_cmd = " ".join(shlex.quote(c) for c in _systemctl_cmd("restart", "monitor-energia-ui.service"))
             subprocess.Popen(
-                ["bash", "-c", "sleep 1 && systemctl restart monitor-energia-ui.service"],
+                ["bash", "-c", f"sleep 1 && {restart_cmd}"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
             )
 
@@ -388,7 +395,7 @@ def status():
         })
 
 
-SSH_DIR = os.environ.get("MONITOR_SSH_DIR", "/root/.ssh")
+SSH_DIR = os.environ.get("MONITOR_SSH_DIR", os.path.expanduser("~/.ssh"))
 
 
 def _buscar_chave_ssh():
@@ -629,16 +636,22 @@ def check_update():
 
 @app.route("/api/atualizar-ui", methods=["POST"])
 def atualizar_ui():
-    script_path = os.path.join(REPO_DIR, "scripts", "update-ui.sh")
+    script_path = "/usr/local/bin/update-ui.sh" if os.path.isfile("/usr/local/bin/update-ui.sh") else os.path.join(REPO_DIR, "scripts", "update-ui.sh")
     if not os.path.isfile(script_path):
         return jsonify({"ok": False, "mensagem": f"Script não encontrado em {script_path}"}), 404
+
     if os.geteuid() != 0:
-        return jsonify({"ok": False, "mensagem": "Atualização pela UI requer execução como root (serviço systemd no RPi)."}), 403
+        chk = subprocess.run(["sudo", "-n", "-l", script_path], capture_output=True, text=True)
+        if chk.returncode != 0:
+            return jsonify({"ok": False, "mensagem": "Permissão sudo não configurada para atualizar a UI."}), 403
+        cmd_str = f"sleep 1 && sudo -n {shlex.quote(script_path)}"
+    else:
+        cmd_str = f"sleep 1 && bash {shlex.quote(script_path)}"
 
     _UPDATE_CACHE["ts"] = 0.0
     _UPDATE_CACHE["data"] = None
     subprocess.Popen(
-        ["bash", "-c", f"sleep 1 && bash {shlex.quote(script_path)}"],
+        ["bash", "-c", cmd_str],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,

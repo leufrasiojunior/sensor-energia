@@ -14,8 +14,17 @@ fi
 REPO_URL="${REPO_URL:-https://github.com/leufrasiojunior/sensor-energia.git}"
 REPO_BRANCH="${REPO_BRANCH:-main}"
 INSTALL_REPO_DIR="${INSTALL_REPO_DIR:-/opt/sensor-energia}"
-USUARIO_PADRAO="${USUARIO_PADRAO:-leonald}"
-SKETCH_DIR="/home/${USUARIO_PADRAO}/sensor_energia"
+APP_USER="${APP_USER:-monitor-energia}"
+APP_HOME="/var/lib/monitor-energia"
+SKETCH_DIR="${APP_HOME}/sensor_energia"
+SSH_DIR="${APP_HOME}/.ssh"
+
+echo "[0/7] Criando usuário dedicado (${APP_USER}) e ajustando grupos..."
+if ! id "${APP_USER}" &> /dev/null; then
+  useradd --system --create-home --home-dir "${APP_HOME}" --shell /bin/bash "${APP_USER}"
+fi
+usermod -aG dialout "${APP_USER}" 2>/dev/null || true
+usermod -aG systemd-journal "${APP_USER}" 2>/dev/null || true
 
 echo "[1/7] Atualizando sistema e instalando dependências base..."
 apt-get update -y
@@ -48,7 +57,7 @@ if ! command -v arduino-cli &> /dev/null; then
   curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh
 fi
 arduino-cli core update-index
-arduino-cli core install arduino:avr
+su -s /bin/bash "${APP_USER}" -c "arduino-cli core update-index && arduino-cli core install arduino:avr"
 
 echo "[4/7] Baixando/atualizando repositório (${REPO_URL})..."
 if [ -d "${INSTALL_REPO_DIR}/.git" ]; then
@@ -68,29 +77,46 @@ install -m 755 "${INSTALL_REPO_DIR}/ui/app.py" /opt/monitor-energia-ui/app.py
 install -m 644 "${INSTALL_REPO_DIR}/ui/templates/index.html" /opt/monitor-energia-ui/templates/index.html
 install -m 644 "${INSTALL_REPO_DIR}/arduino/sensor_energia/sensor_energia.ino" "${SKETCH_DIR}/sensor_energia.ino"
 
-if id "${USUARIO_PADRAO}" &> /dev/null; then
-  chown -R "${USUARIO_PADRAO}:${USUARIO_PADRAO}" "${SKETCH_DIR}"
-fi
-
 if [ ! -f /etc/monitor-energia/config.json ]; then
   install -m 600 "${INSTALL_REPO_DIR}/config/config.example.json" /etc/monitor-energia/config.json
   echo "[CONFIG] Criado /etc/monitor-energia/config.json a partir do modelo."
 else
   echo "[CONFIG] /etc/monitor-energia/config.json já existe e foi mantido."
+  CFG_SKETCH="$(python3 -c 'import json; print(json.load(open("/etc/monitor-energia/config.json")).get("arduino", {}).get("sketch_dir", ""))' 2>/dev/null || true)"
+  if [ -n "${CFG_SKETCH}" ] && [ -d "${CFG_SKETCH}" ]; then
+    chown -R "${APP_USER}:${APP_USER}" "${CFG_SKETCH}"
+  fi
 fi
 
-echo "[6/7] Configurando serviços systemd..."
+chown -R "${APP_USER}:${APP_USER}" /etc/monitor-energia /opt/monitor-energia-ui "${APP_HOME}"
+
+echo "[6/7] Configurando serviços systemd e sudoers restrito..."
+SYSTEMCTL_BIN="$(command -v systemctl)"
+cat << EOF > /etc/sudoers.d/monitor-energia
+${APP_USER} ALL=(root) NOPASSWD: ${SYSTEMCTL_BIN} start monitor-energia.service
+${APP_USER} ALL=(root) NOPASSWD: ${SYSTEMCTL_BIN} stop monitor-energia.service
+${APP_USER} ALL=(root) NOPASSWD: ${SYSTEMCTL_BIN} restart monitor-energia.service
+${APP_USER} ALL=(root) NOPASSWD: ${SYSTEMCTL_BIN} restart monitor-energia-ui.service
+${APP_USER} ALL=(root) NOPASSWD: ${SYSTEMCTL_BIN} daemon-reload
+${APP_USER} ALL=(root) NOPASSWD: /usr/local/bin/update-ui.sh
+${APP_USER} ALL=(root) NOPASSWD: /usr/local/bin/atualiza_arduino.sh
+EOF
+chmod 440 /etc/sudoers.d/monitor-energia
+visudo -cf /etc/sudoers.d/monitor-energia
+
 install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia.service" /etc/systemd/system/monitor-energia.service
 install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia-ui.service" /etc/systemd/system/monitor-energia-ui.service
 install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia-terminal.service" /etc/systemd/system/monitor-energia-terminal.service
 systemctl daemon-reload
 systemctl enable monitor-energia.service monitor-energia-ui.service monitor-energia-terminal.service
 
-echo "[7/7] Configurando SSH, gravando Arduino (se conectado) e iniciando serviços..."
-mkdir -p /root/.ssh && chmod 700 /root/.ssh
-if [ ! -f /root/.ssh/id_ed25519 ]; then
-  ssh-keygen -t ed25519 -f /root/.ssh/id_ed25519 -N "" -q
+echo "[7/7] Configurando SSH (${APP_USER}), gravando Arduino (se conectado) e iniciando serviços..."
+mkdir -p "${SSH_DIR}" && chmod 700 "${SSH_DIR}" && chown "${APP_USER}:${APP_USER}" "${SSH_DIR}"
+if [ ! -f "${SSH_DIR}/id_ed25519" ]; then
+  su -s /bin/bash "${APP_USER}" -c "ssh-keygen -t ed25519 -f '${SSH_DIR}/id_ed25519' -N '' -q"
 fi
+chmod 600 "${SSH_DIR}/id_ed25519" && chmod 644 "${SSH_DIR}/id_ed25519.pub"
+chown -R "${APP_USER}:${APP_USER}" "${SSH_DIR}"
 
 SSH_CONFIGURADO=false
 DEFAULT_IP="192.168.31.46"
@@ -138,9 +164,9 @@ with open(path, "w", encoding="utf-8") as f:
   fi
 
   echo "[SSH] Enviando chave pública para ${PROXMOX_USER}@${PROXMOX_IP} (digite a senha se solicitado)..."
-  if ssh-copy-id -o StrictHostKeyChecking=no -i /root/.ssh/id_ed25519.pub "${PROXMOX_USER}@${PROXMOX_IP}"; then
+  if su -s /bin/bash "${APP_USER}" -c "ssh-copy-id -o StrictHostKeyChecking=no -i '${SSH_DIR}/id_ed25519.pub' '${PROXMOX_USER}@${PROXMOX_IP}'"; then
     echo "[SSH] Validando conexão SSH sem senha..."
-    if ssh -o BatchMode=yes -o ConnectTimeout=5 "${PROXMOX_USER}@${PROXMOX_IP}" "hostname && uptime"; then
+    if su -s /bin/bash "${APP_USER}" -c "ssh -o BatchMode=yes -o ConnectTimeout=5 '${PROXMOX_USER}@${PROXMOX_IP}' 'hostname && uptime'"; then
       echo "[SSH] Autenticação sem senha configurada e validada com sucesso!"
       SSH_CONFIGURADO=true
     else
@@ -158,17 +184,17 @@ fi
 if [ "${SSH_CONFIGURADO}" != "true" ]; then
   echo ""
   echo "[AVISO] Configure a chave SSH manualmente depois:"
-  echo "  Chave pública (/root/.ssh/id_ed25519.pub):"
-  cat /root/.ssh/id_ed25519.pub
+  echo "  Chave pública (${SSH_DIR}/id_ed25519.pub):"
+  cat "${SSH_DIR}/id_ed25519.pub"
   echo "  Comando manual:"
-  echo "  ssh-copy-id -i /root/.ssh/id_ed25519.pub ${PROXMOX_USER}@${PROXMOX_IP}"
+  echo "  su -s /bin/bash ${APP_USER} -c \"ssh-copy-id -i ${SSH_DIR}/id_ed25519.pub ${PROXMOX_USER}@${PROXMOX_IP}\""
   echo ""
 fi
 
 if [ -e /dev/ttyUSB0 ]; then
   echo "[ARDUINO] Placa detectada em /dev/ttyUSB0. Compilando e gravando firmware..."
-  arduino-cli compile --fqbn arduino:avr:nano "${SKETCH_DIR}" || true
-  arduino-cli upload -p /dev/ttyUSB0 --fqbn arduino:avr:nano "${SKETCH_DIR}" || true
+  su -s /bin/bash "${APP_USER}" -c "arduino-cli compile --fqbn arduino:avr:nano '${SKETCH_DIR}'" || true
+  su -s /bin/bash "${APP_USER}" -c "arduino-cli upload -p /dev/ttyUSB0 --fqbn arduino:avr:nano '${SKETCH_DIR}'" || true
 fi
 
 systemctl restart monitor-energia.service monitor-energia-ui.service
@@ -181,11 +207,11 @@ echo "=================================================================="
 echo "1. Painel Web disponível em: http://$(hostname -I | awk '{print $1}'):8080"
 echo "   Terminal Web (fallback):  http://$(hostname -I | awk '{print $1}'):7681"
 if [ "${SSH_CONFIGURADO}" = "true" ]; then
-  echo "2. SSH sem senha validado para ${PROXMOX_USER}@${PROXMOX_IP}."
+  echo "2. SSH sem senha validado para ${PROXMOX_USER}@${PROXMOX_IP} (usuário local: ${APP_USER})."
 else
-  echo "2. Autorize esta chave pública SSH no Proxmox (authorized_keys):"
+  echo "2. Autorize esta chave pública SSH no servidor alvo (authorized_keys):"
   echo ""
-  cat /root/.ssh/id_ed25519.pub
+  cat "${SSH_DIR}/id_ed25519.pub"
   echo ""
 fi
 echo "3. Restaure seu backup (.zip) copiando o config.json para /etc/monitor-energia/config.json"
