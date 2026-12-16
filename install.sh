@@ -118,7 +118,13 @@ systemctl enable monitor-energia.service monitor-energia-ui.service monitor-ener
 echo "[7/7] Configurando SSH (${APP_USER}), gravando Arduino (se conectado) e iniciando serviços..."
 mkdir -p "${SSH_DIR}" && chmod 700 "${SSH_DIR}" && chown "${APP_USER}:${APP_USER}" "${SSH_DIR}"
 if [ ! -f "${SSH_DIR}/id_ed25519" ]; then
-  su -s /bin/bash "${APP_USER}" -c "ssh-keygen -t ed25519 -f '${SSH_DIR}/id_ed25519' -N '' -q"
+  if [ -f /root/.ssh/id_ed25519 ] && [ -f /root/.ssh/id_ed25519.pub ]; then
+    cp /root/.ssh/id_ed25519 "${SSH_DIR}/id_ed25519"
+    cp /root/.ssh/id_ed25519.pub "${SSH_DIR}/id_ed25519.pub"
+    echo "[SSH] Chave Ed25519 existente importada de /root/.ssh/."
+  else
+    su -s /bin/bash "${APP_USER}" -c "ssh-keygen -t ed25519 -f '${SSH_DIR}/id_ed25519' -N '' -q"
+  fi
 fi
 chmod 600 "${SSH_DIR}/id_ed25519" && chmod 644 "${SSH_DIR}/id_ed25519.pub"
 chown -R "${APP_USER}:${APP_USER}" "${SSH_DIR}"
@@ -139,21 +145,28 @@ except Exception:
 ') || true
 fi
 
-RESP_SSH="n"
-if [ -r /dev/tty ]; then
-  read -r -p "Deseja configurar e enviar a chave pública SSH para o servidor agora? [S/n]: " RESP_SSH </dev/tty || RESP_SSH="n"
-fi
-RESP_SSH="${RESP_SSH:-S}"
+PROXMOX_IP="${DEFAULT_IP}"
+PROXMOX_USER="${DEFAULT_USER}"
 
-if [[ "${RESP_SSH}" =~ ^[SsYy]$ ]]; then
-  read -r -p "IP do servidor Proxmox [${DEFAULT_IP}]: " INPUT_IP </dev/tty || INPUT_IP=""
-  PROXMOX_IP="${INPUT_IP:-$DEFAULT_IP}"
+if su -s /bin/bash "${APP_USER}" -c "ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=4 '${PROXMOX_USER}@${PROXMOX_IP}' 'true'" 2>/dev/null; then
+  echo "[SSH] Autenticação sem senha já está funcionando para ${PROXMOX_USER}@${PROXMOX_IP}. Pulando etapa SSH."
+  SSH_CONFIGURADO=true
+else
+  RESP_SSH="n"
+  if [ -r /dev/tty ]; then
+    read -r -p "Deseja configurar e enviar a chave pública SSH para o servidor agora? [S/n]: " RESP_SSH </dev/tty || RESP_SSH="n"
+  fi
+  RESP_SSH="${RESP_SSH:-S}"
 
-  read -r -p "Usuário SSH [${DEFAULT_USER}]: " INPUT_USER </dev/tty || INPUT_USER=""
-  PROXMOX_USER="${INPUT_USER:-$DEFAULT_USER}"
+  if [[ "${RESP_SSH}" =~ ^[SsYy]$ ]]; then
+    read -r -p "IP do servidor alvo [${DEFAULT_IP}]: " INPUT_IP </dev/tty || INPUT_IP=""
+    PROXMOX_IP="${INPUT_IP:-$DEFAULT_IP}"
 
-  if [ "${PROXMOX_IP}" != "${DEFAULT_IP}" ] || [ "${PROXMOX_USER}" != "${DEFAULT_USER}" ]; then
-    python3 -c '
+    read -r -p "Usuário SSH [${DEFAULT_USER}]: " INPUT_USER </dev/tty || INPUT_USER=""
+    PROXMOX_USER="${INPUT_USER:-$DEFAULT_USER}"
+
+    if [ "${PROXMOX_IP}" != "${DEFAULT_IP}" ] || [ "${PROXMOX_USER}" != "${DEFAULT_USER}" ]; then
+      python3 -c '
 import json, sys
 path, ip, user = sys.argv[1], sys.argv[2], sys.argv[3]
 with open(path, "r", encoding="utf-8") as f:
@@ -164,26 +177,25 @@ data["python"]["proxmox_user"] = user
 with open(path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
 ' /etc/monitor-energia/config.json "${PROXMOX_IP}" "${PROXMOX_USER}" && \
-      echo "[CONFIG] Atualizado proxmox_ip=${PROXMOX_IP} e proxmox_user=${PROXMOX_USER} em /etc/monitor-energia/config.json." || \
-      echo "[AVISO] Não foi possível atualizar /etc/monitor-energia/config.json."
-  fi
+        echo "[CONFIG] Atualizado proxmox_ip=${PROXMOX_IP} e proxmox_user=${PROXMOX_USER} em /etc/monitor-energia/config.json." || \
+        echo "[AVISO] Não foi possível atualizar /etc/monitor-energia/config.json."
+    fi
 
-  echo "[SSH] Enviando chave pública para ${PROXMOX_USER}@${PROXMOX_IP} (digite a senha se solicitado)..."
-  if su -s /bin/bash "${APP_USER}" -c "ssh-copy-id -o StrictHostKeyChecking=no -i '${SSH_DIR}/id_ed25519.pub' '${PROXMOX_USER}@${PROXMOX_IP}'"; then
-    echo "[SSH] Validando conexão SSH sem senha..."
-    if su -s /bin/bash "${APP_USER}" -c "ssh -o BatchMode=yes -o ConnectTimeout=5 '${PROXMOX_USER}@${PROXMOX_IP}' 'hostname && uptime'"; then
-      echo "[SSH] Autenticação sem senha configurada e validada com sucesso!"
-      SSH_CONFIGURADO=true
+    echo "[SSH] Enviando chave pública para ${PROXMOX_USER}@${PROXMOX_IP} (digite a senha se solicitado)..."
+    if su -s /bin/bash "${APP_USER}" -c "ssh-copy-id -o StrictHostKeyChecking=no -i '${SSH_DIR}/id_ed25519.pub' '${PROXMOX_USER}@${PROXMOX_IP}'"; then
+      echo "[SSH] Validando conexão SSH sem senha..."
+      if su -s /bin/bash "${APP_USER}" -c "ssh -o BatchMode=yes -o ConnectTimeout=5 '${PROXMOX_USER}@${PROXMOX_IP}' 'hostname && uptime'"; then
+        echo "[SSH] Autenticação sem senha configurada e validada com sucesso!"
+        SSH_CONFIGURADO=true
+      else
+        echo "[AVISO] A chave foi enviada, mas a validação sem senha falhou."
+      fi
     else
-      echo "[AVISO] A chave foi enviada, mas a validação sem senha falhou."
+      echo "[AVISO] Não foi possível enviar a chave SSH agora (servidor offline ou senha incorreta)."
     fi
   else
-    echo "[AVISO] Não foi possível enviar a chave SSH agora (servidor offline ou senha incorreta)."
+    echo "[SSH] Configuração automática pulada pelo usuário."
   fi
-else
-  PROXMOX_IP="${DEFAULT_IP}"
-  PROXMOX_USER="${DEFAULT_USER}"
-  echo "[SSH] Configuração automática pulada pelo usuário."
 fi
 
 if [ "${SSH_CONFIGURADO}" != "true" ]; then
