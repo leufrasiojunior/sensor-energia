@@ -29,11 +29,13 @@ UPDATE_CACHE_TTL = 300
 INO_TEMPLATE = """// Gerado automaticamente pelo Painel Web Monitor Energia
 const int PINO_SENSOR = {pino_sensor};
 const unsigned long DEBOUNCE_MS = {debounce_ms};
+const unsigned long HEARTBEAT_MS = 30000;
 const int ESTADO_ONLINE = {estado_online};
 
 int estadoEstavel = {estado_online};
 int ultimaLeitura = {estado_online};
 unsigned long ultimoTempoMudanca = 0;
+unsigned long ultimoHeartbeat = 0;
 
 void setup() {{
   Serial.begin({baud_rate});
@@ -41,26 +43,34 @@ void setup() {{
   delay(2000);
   estadoEstavel = digitalRead(PINO_SENSOR);
   ultimaLeitura = estadoEstavel;
+  ultimoHeartbeat = millis();
   Serial.println(estadoEstavel == ESTADO_ONLINE ? "STATUS:ONLINE" : "STATUS:OFFLINE");
 }}
 
 void loop() {{
+  unsigned long agora = millis();
   int leituraAtual = digitalRead(PINO_SENSOR);
 
   if (leituraAtual != ultimaLeitura) {{
-    ultimoTempoMudanca = millis();
+    ultimoTempoMudanca = agora;
     ultimaLeitura = leituraAtual;
   }}
 
-  if ((millis() - ultimoTempoMudanca) > DEBOUNCE_MS) {{
+  if ((agora - ultimoTempoMudanca) > DEBOUNCE_MS) {{
     if (leituraAtual != estadoEstavel) {{
       estadoEstavel = leituraAtual;
+      ultimoHeartbeat = agora;
       if (estadoEstavel == ESTADO_ONLINE) {{
         Serial.println("EVENTO:RETORNO");
       }} else {{
         Serial.println("EVENTO:QUEDA");
       }}
     }}
+  }}
+
+  if ((agora - ultimoHeartbeat) >= HEARTBEAT_MS) {{
+    ultimoHeartbeat = agora;
+    Serial.println(estadoEstavel == ESTADO_ONLINE ? "HEARTBEAT:ONLINE" : "HEARTBEAT:OFFLINE");
   }}
 }}
 """
@@ -384,9 +394,10 @@ def status():
     try:
         svc = subprocess.run(["systemctl", "is-active", "monitor-energia.service"], capture_output=True, text=True)
         logs = subprocess.run(["journalctl", "-u", "monitor-energia.service", "-n", "25", "--no-pager"], capture_output=True, text=True)
+        texto_logs = logs.stdout.strip() or logs.stderr.strip() or "Nenhum log registrado ainda para monitor-energia.service."
         return jsonify({
             "service_status": svc.stdout.strip() or "inactive",
-            "logs": logs.stdout
+            "logs": texto_logs
         })
     except FileNotFoundError:
         return jsonify({

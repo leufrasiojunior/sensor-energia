@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import time
+import traceback
 import serial
 import subprocess
 import requests
@@ -8,6 +9,9 @@ import tinytuya
 from datetime import datetime
 
 CONFIG_PATH = "/etc/monitor-energia/config.json"
+SERIAL_WATCHDOG_SEG = 90
+HA_HEARTBEAT_SEG = 60
+LOG_HEARTBEAT_SEG = 600
 
 
 def carregar_config():
@@ -15,7 +19,7 @@ def carregar_config():
         return json.load(f)["python"]
 
 
-def notificar_ha(cfg: dict, estado: str, motivo: str):
+def notificar_ha(cfg: dict, estado: str, motivo: str, silencioso: bool = False):
     """Cria/atualiza automaticamente a entidade no Home Assistant via REST API."""
     if not cfg.get("ha_habilitado") or not cfg.get("ha_token"):
         return
@@ -35,7 +39,8 @@ def notificar_ha(cfg: dict, estado: str, motivo: str):
     }
     try:
         r = requests.post(url, headers=headers, json=payload, timeout=5)
-        print(f"[HA] Entidade {cfg['ha_entity_id']} -> '{estado}' (HTTP {r.status_code})", flush=True)
+        if not silencioso or r.status_code not in (200, 201):
+            print(f"[HA] Entidade {cfg['ha_entity_id']} -> '{estado}' (HTTP {r.status_code})", flush=True)
     except Exception as e:
         print(f"[HA] Falha ao atualizar Home Assistant (ignorado se HA já estiver offline): {e}", flush=True)
 
@@ -129,35 +134,82 @@ def main():
             cfg = carregar_config()
             with serial.Serial(cfg["porta_serial"], int(cfg["baud_rate"]), timeout=1) as ser:
                 print(f"[SERIAL] Conectado em {cfg['porta_serial']}", flush=True)
+                ultimo_contato_arduino = time.time()
+                ultimo_heartbeat_ha = 0.0
+                ultimo_log_heartbeat = time.time()
+                ultimo_estado = None
+
                 while True:
                     linha = ser.readline().decode("utf-8", errors="ignore").strip()
+                    agora = time.time()
+
                     if not linha:
+                        if (agora - ultimo_contato_arduino) > SERIAL_WATCHDOG_SEG:
+                            print(
+                                f"[WATCHDOG] Sem resposta do Arduino há {SERIAL_WATCHDOG_SEG}s. "
+                                "Reiniciando conexão serial...",
+                                flush=True,
+                            )
+                            try:
+                                ser.dtr = False
+                                time.sleep(0.2)
+                                ser.dtr = True
+                            except Exception:
+                                pass
+                            break
+
+                        if ultimo_estado and (agora - ultimo_heartbeat_ha) >= HA_HEARTBEAT_SEG:
+                            notificar_ha(cfg, ultimo_estado, "Heartbeat periódico (sensor ativo)", silencioso=True)
+                            ultimo_heartbeat_ha = agora
+                        continue
+
+                    ultimo_contato_arduino = agora
+
+                    if linha in ("HEARTBEAT:ONLINE", "HEARTBEAT:OFFLINE"):
+                        ultimo_estado = "online" if linha == "HEARTBEAT:ONLINE" else "offline"
+                        if (agora - ultimo_heartbeat_ha) >= HA_HEARTBEAT_SEG:
+                            notificar_ha(cfg, ultimo_estado, "Heartbeat periódico (sensor ativo)", silencioso=True)
+                            ultimo_heartbeat_ha = agora
+                        if (agora - ultimo_log_heartbeat) >= LOG_HEARTBEAT_SEG:
+                            print(f"[HEARTBEAT] Arduino ativo ({ultimo_estado})", flush=True)
+                            ultimo_log_heartbeat = agora
                         continue
 
                     print(f"[ARDUINO] {linha}", flush=True)
 
                     if linha == "STATUS:ONLINE":
+                        ultimo_estado = "online"
                         print("[BOOT] Arduino iniciou com energia presente. Validando rede...", flush=True)
                         aguardar_ping_e_estabilizar(cfg)
                         garantir_rele_ligado_pos_blackout(cfg)
                         notificar_ha(cfg, "online", "Inicialização / Retorno pós-blackout")
+                        ultimo_contato_arduino = time.time()
+                        ultimo_heartbeat_ha = ultimo_contato_arduino
 
                     elif linha == "STATUS:OFFLINE":
+                        ultimo_estado = "offline"
                         notificar_ha(cfg, "offline", "Arduino iniciou sem energia da rua")
+                        ultimo_heartbeat_ha = time.time()
 
                     elif linha == "EVENTO:QUEDA":
+                        ultimo_estado = "offline"
                         delay_queda = int(cfg["delay_queda_seg"])
                         notificar_ha(cfg, "offline", f"Queda detectada (aguardando {delay_queda}s)")
-                        print(f"[ALERTA] Queda detectada. Aguardando {delay_queda}s (10 min)...", flush=True)
+                        ultimo_heartbeat_ha = time.time()
+                        print(f"[ALERTA] Queda detectada. Aguardando {delay_queda}s...", flush=True)
 
                         inicio = time.time()
                         energia_voltou_rapido = False
 
                         while (time.time() - inicio) < delay_queda:
                             check = ser.readline().decode("utf-8", errors="ignore").strip()
+                            if check:
+                                ultimo_contato_arduino = time.time()
                             if check == "EVENTO:RETORNO":
                                 print("[INFO] Energia voltou antes do limite. Shutdown cancelado.", flush=True)
+                                ultimo_estado = "online"
                                 notificar_ha(cfg, "online", "Energia restabelecida antes do shutdown")
+                                ultimo_heartbeat_ha = time.time()
                                 energia_voltou_rapido = True
                                 break
 
@@ -171,8 +223,10 @@ def main():
                                 print(f"[INFO] Aguardando {espera}s para cortar relé...", flush=True)
                                 time.sleep(espera)
                                 controlar_rele(cfg, False)
+                        ultimo_contato_arduino = time.time()
 
                     elif linha == "EVENTO:RETORNO":
+                        ultimo_estado = "online"
                         delay_ret = int(cfg["delay_retorno_seg"])
                         print(f"[INFO] Energia retornou. Aguardando {delay_ret}s para estabilizar...", flush=True)
                         time.sleep(delay_ret)
@@ -184,9 +238,15 @@ def main():
                         # Aguarda rede/HA voltarem para registrar o estado online no histórico
                         aguardar_ping_e_estabilizar(cfg)
                         notificar_ha(cfg, "online", "Energia restabelecida e servidor religado")
+                        ultimo_contato_arduino = time.time()
+                        ultimo_heartbeat_ha = ultimo_contato_arduino
 
         except serial.SerialException as e:
             print(f"[ERRO SERIAL] {e}. Reconectando em 5s...", flush=True)
+            time.sleep(5)
+        except Exception as e:
+            print(f"[ERRO INESPERADO] {e}. Reiniciando ciclo em 5s...", flush=True)
+            traceback.print_exc()
             time.sleep(5)
 
 
