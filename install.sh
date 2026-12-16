@@ -89,7 +89,7 @@ else
   fi
 fi
 
-chown -R "${APP_USER}:${APP_USER}" /etc/monitor-energia /opt/monitor-energia-ui "${APP_HOME}"
+chown -R "${APP_USER}:${APP_USER}" /etc/monitor-energia /opt/monitor-energia-ui "${APP_HOME}" "${INSTALL_REPO_DIR}"
 
 echo "[6/7] Configurando serviços systemd e sudoers restrito..."
 SYSTEMCTL_BIN="$(command -v systemctl)"

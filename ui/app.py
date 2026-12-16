@@ -644,30 +644,56 @@ def check_update():
         novos_commits = []
 
         if update_available:
-            fetch_res = subprocess.run(
-                git_base + ["fetch", "--depth", "10", "origin", "main"],
-                capture_output=True, text=True, timeout=12
-            )
-            if fetch_res.returncode == 0:
-                diff_res = subprocess.run(
-                    git_base + ["diff", "--name-only", "HEAD..FETCH_HEAD"],
-                    capture_output=True, text=True, timeout=5
-                )
-                for arq in diff_res.stdout.splitlines():
-                    if arq.startswith("ui/"):
-                        componentes["ui"] = True
-                    elif arq.startswith("src/"):
-                        componentes["daemon"] = True
-                    elif arq.startswith("arduino/"):
-                        componentes["arduino"] = True
-                    elif arq.startswith(("scripts/", "systemd/", "install.sh")):
-                        componentes["scripts"] = True
+            obteve_diff = False
+            try:
+                comp_url = f"https://api.github.com/repos/leufrasiojunior/sensor-energia/compare/{local_commit}...{remote_commit}"
+                r_comp = requests.get(comp_url, timeout=8)
+                if r_comp.status_code == 200:
+                    comp_data = r_comp.json()
+                    for item in comp_data.get("files", []):
+                        arq = item.get("filename", "")
+                        if arq.startswith("ui/"):
+                            componentes["ui"] = True
+                        elif arq.startswith("src/"):
+                            componentes["daemon"] = True
+                        elif arq.startswith("arduino/"):
+                            componentes["arduino"] = True
+                        elif arq.startswith(("scripts/", "systemd/", "install.sh")):
+                            componentes["scripts"] = True
+                    for c in comp_data.get("commits", [])[-5:]:
+                        sha = (c.get("sha") or "")[:7]
+                        msg = ((c.get("commit") or {}).get("message") or "").splitlines()[0]
+                        if sha and msg:
+                            novos_commits.append(f"{sha} {msg}")
+                    obteve_diff = True
+            except Exception:
+                pass
 
-                log_res = subprocess.run(
-                    git_base + ["log", "--oneline", "-n", "5", "HEAD..FETCH_HEAD"],
-                    capture_output=True, text=True, timeout=5
+            if not obteve_diff:
+                fetch_res = subprocess.run(
+                    git_base + ["fetch", "--depth", "10", "origin", "main"],
+                    capture_output=True, text=True, timeout=12
                 )
-                novos_commits = [ln.strip() for ln in log_res.stdout.splitlines() if ln.strip()]
+                if fetch_res.returncode == 0:
+                    diff_res = subprocess.run(
+                        git_base + ["diff", "--name-only", "HEAD..FETCH_HEAD"],
+                        capture_output=True, text=True, timeout=5
+                    )
+                    for arq in diff_res.stdout.splitlines():
+                        if arq.startswith("ui/"):
+                            componentes["ui"] = True
+                        elif arq.startswith("src/"):
+                            componentes["daemon"] = True
+                        elif arq.startswith("arduino/"):
+                            componentes["arduino"] = True
+                        elif arq.startswith(("scripts/", "systemd/", "install.sh")):
+                            componentes["scripts"] = True
+
+                    log_res = subprocess.run(
+                        git_base + ["log", "--oneline", "-n", "5", "HEAD..FETCH_HEAD"],
+                        capture_output=True, text=True, timeout=5
+                    )
+                    novos_commits = [ln.strip() for ln in log_res.stdout.splitlines() if ln.strip()]
 
         payload = {
             "ok": True,
