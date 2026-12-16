@@ -57,7 +57,7 @@ if ! command -v arduino-cli &> /dev/null; then
   curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh
 fi
 arduino-cli core update-index
-su -s /bin/bash "${APP_USER}" -c "arduino-cli core update-index && arduino-cli core install arduino:avr"
+env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "arduino-cli core update-index && arduino-cli core install arduino:avr"
 
 echo "[4/7] Baixando/atualizando repositório (${REPO_URL})..."
 if [ -d "${INSTALL_REPO_DIR}/.git" ]; then
@@ -148,7 +148,7 @@ fi
 PROXMOX_IP="${DEFAULT_IP}"
 PROXMOX_USER="${DEFAULT_USER}"
 
-if su -s /bin/bash "${APP_USER}" -c "ssh -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=4 '${PROXMOX_USER}@${PROXMOX_IP}' 'true'" 2>/dev/null; then
+if env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "ssh -i '${SSH_DIR}/id_ed25519' -o UserKnownHostsFile='${SSH_DIR}/known_hosts' -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=4 '${PROXMOX_USER}@${PROXMOX_IP}' 'true'" 2>/dev/null; then
   echo "[SSH] Autenticação sem senha já está funcionando para ${PROXMOX_USER}@${PROXMOX_IP}. Pulando etapa SSH."
   SSH_CONFIGURADO=true
 else
@@ -182,9 +182,9 @@ with open(path, "w", encoding="utf-8") as f:
     fi
 
     echo "[SSH] Enviando chave pública para ${PROXMOX_USER}@${PROXMOX_IP} (digite a senha se solicitado)..."
-    if su -s /bin/bash "${APP_USER}" -c "ssh-copy-id -o StrictHostKeyChecking=no -i '${SSH_DIR}/id_ed25519.pub' '${PROXMOX_USER}@${PROXMOX_IP}'"; then
+    if env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "ssh-copy-id -o StrictHostKeyChecking=no -o UserKnownHostsFile='${SSH_DIR}/known_hosts' -i '${SSH_DIR}/id_ed25519.pub' '${PROXMOX_USER}@${PROXMOX_IP}'"; then
       echo "[SSH] Validando conexão SSH sem senha..."
-      if su -s /bin/bash "${APP_USER}" -c "ssh -o BatchMode=yes -o ConnectTimeout=5 '${PROXMOX_USER}@${PROXMOX_IP}' 'hostname && uptime'"; then
+      if env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "ssh -i '${SSH_DIR}/id_ed25519' -o UserKnownHostsFile='${SSH_DIR}/known_hosts' -o BatchMode=yes -o ConnectTimeout=5 '${PROXMOX_USER}@${PROXMOX_IP}' 'hostname && uptime'"; then
         echo "[SSH] Autenticação sem senha configurada e validada com sucesso!"
         SSH_CONFIGURADO=true
       else
@@ -210,8 +210,8 @@ fi
 
 if [ -e /dev/ttyUSB0 ]; then
   echo "[ARDUINO] Placa detectada em /dev/ttyUSB0. Compilando e gravando firmware..."
-  su -s /bin/bash "${APP_USER}" -c "arduino-cli compile --fqbn arduino:avr:nano '${SKETCH_DIR}'" || true
-  su -s /bin/bash "${APP_USER}" -c "arduino-cli upload -p /dev/ttyUSB0 --fqbn arduino:avr:nano '${SKETCH_DIR}'" || true
+  env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "arduino-cli compile --fqbn arduino:avr:nano '${SKETCH_DIR}'" || true
+  env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "arduino-cli upload -p /dev/ttyUSB0 --fqbn arduino:avr:nano '${SKETCH_DIR}'" || true
 fi
 
 systemctl restart monitor-energia.service monitor-energia-ui.service
