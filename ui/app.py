@@ -139,9 +139,15 @@ def compilar_e_gravar_arduino(fqbn: str, porta: str, sketch_dir: str):
     return res
 
 
+ABAS_VALIDAS = {"home", "ssh", "tempo", "tuya", "ha", "arduino", "terminal", "backup", "updates"}
+
+
 @app.route("/")
-def index():
-    return render_template("index.html")
+@app.route("/<aba>")
+def index(aba="home"):
+    if aba not in ABAS_VALIDAS:
+        return jsonify({"ok": False, "mensagem": "Página não encontrada."}), 404
+    return render_template("index.html", aba_inicial=aba)
 
 
 @app.route("/api/config", methods=["GET"])

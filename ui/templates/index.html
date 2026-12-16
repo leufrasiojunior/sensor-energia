@@ -514,7 +514,8 @@
       sb.classList.toggle("flex");
     }
 
-    function selecionarAba(aba) {
+    function selecionarAba(aba, atualizarHistorico = true) {
+      if (!ABAS_META[aba]) aba = "home";
       document.querySelectorAll(".tab-section").forEach((el) => el.classList.add("hidden"));
       const alvo = document.getElementById("sec-" + aba);
       if (alvo) alvo.classList.remove("hidden");
@@ -546,12 +547,24 @@
       document.getElementById("titulo-aba").textContent = meta.titulo;
       document.getElementById("subtitulo-aba").textContent = meta.subtitulo;
 
+      if (atualizarHistorico) {
+        const novaUrl = aba === "home" ? "/" : "/" + aba;
+        if (window.location.pathname !== novaUrl) {
+          history.pushState({ aba }, "", novaUrl);
+        }
+      }
+
       if (window.innerWidth < 768) {
         const sb = document.getElementById("sidebar");
         sb.classList.add("hidden");
         sb.classList.remove("flex");
       }
     }
+
+    window.addEventListener("popstate", () => {
+      const path = window.location.pathname.replace(/^\/+|\/+$/g, "") || "home";
+      selecionarAba(path, false);
+    });
 
     function mostrarAlerta(ok, texto) {
       const el = document.getElementById("alerta");
@@ -1032,7 +1045,8 @@
       }
     }
 
-    selecionarAba("home");
+    const ABA_INICIAL = "{{ aba_inicial | default('home') }}";
+    selecionarAba(ABA_INICIAL, false);
     carregarConfig();
     carregarChaveSSH();
     atualizarLogs();
