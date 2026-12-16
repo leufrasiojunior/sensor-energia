@@ -28,6 +28,22 @@ if id monitor-energia &> /dev/null; then
   chown -R monitor-energia:monitor-energia /opt/monitor-energia-ui
 fi
 
+if [ -f "${INSTALL_REPO_DIR}/versions.json" ]; then
+  mkdir -p /etc/monitor-energia
+  python3 -c '
+import json, os
+src = json.load(open(os.environ["SRC"]))
+dst_path = "/etc/monitor-energia/installed_versions.json"
+dst = json.load(open(dst_path)) if os.path.isfile(dst_path) else dict(src)
+dst["ui"] = src.get("ui", "1.0.0")
+with open(dst_path, "w", encoding="utf-8") as f:
+    json.dump(dst, f, indent=2)
+' SRC="${INSTALL_REPO_DIR}/versions.json"
+  if id monitor-energia &> /dev/null; then
+    chown monitor-energia:monitor-energia /etc/monitor-energia/installed_versions.json
+  fi
+fi
+
 echo "[3/3] Reiniciando monitor-energia-ui.service..."
 systemctl restart monitor-energia-ui.service
 systemctl is-active monitor-energia-ui.service

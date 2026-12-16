@@ -77,6 +77,9 @@ install -m 755 "${INSTALL_REPO_DIR}/scripts/update-componente.sh" /usr/local/bin
 install -m 755 "${INSTALL_REPO_DIR}/ui/app.py" /opt/monitor-energia-ui/app.py
 install -m 644 "${INSTALL_REPO_DIR}/ui/templates/index.html" /opt/monitor-energia-ui/templates/index.html
 install -m 644 "${INSTALL_REPO_DIR}/arduino/sensor_energia/sensor_energia.ino" "${SKETCH_DIR}/sensor_energia.ino"
+if [ -f "${INSTALL_REPO_DIR}/versions.json" ]; then
+  install -m 644 "${INSTALL_REPO_DIR}/versions.json" /etc/monitor-energia/installed_versions.json
+fi
 
 if [ ! -f /etc/monitor-energia/config.json ]; then
   install -m 600 "${INSTALL_REPO_DIR}/config/config.example.json" /etc/monitor-energia/config.json

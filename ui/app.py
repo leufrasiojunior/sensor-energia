@@ -609,6 +609,42 @@ def testar_ha():
         return jsonify({"ok": False, "saida": str(e)})
 
 
+INSTALLED_VERSIONS_PATH = os.environ.get(
+    "MONITOR_VERSIONS_PATH",
+    os.path.join(os.path.dirname(CONFIG_PATH), "installed_versions.json"),
+)
+DEFAULT_VERSIONS = {"ui": "1.0.0", "daemon": "1.0.0", "arduino": "1.0.0", "scripts": "1.0.0"}
+
+
+def _ler_versoes_locais():
+    for path in (INSTALLED_VERSIONS_PATH, os.path.join(REPO_DIR, "versions.json")):
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                return {k: str(data.get(k, DEFAULT_VERSIONS[k])) for k in DEFAULT_VERSIONS}
+            except Exception:
+                pass
+    return dict(DEFAULT_VERSIONS)
+
+
+def _registrar_versao_local(comp: str):
+    repo_versions_path = os.path.join(REPO_DIR, "versions.json")
+    if not os.path.isfile(repo_versions_path):
+        return
+    try:
+        with open(repo_versions_path, "r", encoding="utf-8") as f:
+            repo_v = json.load(f)
+        atuais = _ler_versoes_locais()
+        if comp in repo_v:
+            atuais[comp] = str(repo_v[comp])
+        os.makedirs(os.path.dirname(INSTALLED_VERSIONS_PATH), exist_ok=True)
+        with open(INSTALLED_VERSIONS_PATH, "w", encoding="utf-8") as f:
+            json.dump(atuais, f, indent=2)
+    except Exception:
+        pass
+
+
 @app.route("/api/check-update", methods=["GET"])
 def check_update():
     force = request.args.get("force") == "1"
@@ -642,8 +678,26 @@ def check_update():
         update_available = local_commit != remote_commit
         componentes = {"ui": False, "daemon": False, "arduino": False, "scripts": False}
         novos_commits = []
+        versoes_locais = _ler_versoes_locais()
+        versoes_remotas = dict(versoes_locais)
 
-        if update_available:
+        try:
+            rv = requests.get(
+                f"https://raw.githubusercontent.com/leufrasiojunior/sensor-energia/main/versions.json?t={int(now)}",
+                timeout=6
+            )
+            if rv.status_code == 200:
+                rv_data = rv.json()
+                for k in DEFAULT_VERSIONS:
+                    if k in rv_data:
+                        versoes_remotas[k] = str(rv_data[k])
+                        if versoes_remotas[k] != versoes_locais[k]:
+                            componentes[k] = True
+                            update_available = True
+        except Exception:
+            pass
+
+        if local_commit != remote_commit:
             obteve_diff = False
             try:
                 comp_url = f"https://api.github.com/repos/leufrasiojunior/sensor-energia/compare/{local_commit}...{remote_commit}"
@@ -702,6 +756,8 @@ def check_update():
             "update_available": update_available,
             "componentes": componentes,
             "novos_commits": novos_commits,
+            "versoes_locais": versoes_locais,
+            "versoes_remotas": versoes_remotas,
         }
         _UPDATE_CACHE["ts"] = now
         _UPDATE_CACHE["data"] = payload
@@ -763,6 +819,7 @@ def _gravar_firmware_github(cfg: dict):
     res = subprocess.run(cmd, capture_output=True, text=True)
     subprocess.run(_systemctl_cmd("start", "monitor-energia.service"), check=False)
     if res.returncode == 0:
+        _registrar_versao_local("arduino")
         return True, f"Firmware gravado com sucesso via {origem}!", (res.stdout or "").strip()
     return False, f"Falha ao gravar firmware ({origem}).", (res.stdout + "\n" + res.stderr).strip()
 

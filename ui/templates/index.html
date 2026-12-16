@@ -821,14 +821,16 @@
       mostrarAlerta(data.ok, "Teste Home Assistant:\n" + data.saida);
     }
 
-    function _setBadgeComponente(id, pendente) {
+    function _setBadgeComponente(id, pendente, vLocal, vRemota) {
       const el = document.getElementById(id);
       if (!el) return;
+      const vl = vLocal || "1.0.0";
+      const vr = vRemota || vl;
       if (pendente) {
-        el.textContent = "Atualização disponível";
+        el.textContent = vl !== vr ? `v${vl} → v${vr}` : `v${vl} · Atualização`;
         el.className = "px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-950 text-amber-300 border border-amber-700";
       } else {
-        el.textContent = "Em dia";
+        el.textContent = `v${vl} · Em dia`;
         el.className = "px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-950 text-emerald-300 border border-emerald-800";
       }
     }
@@ -901,10 +903,12 @@
         document.getElementById("upd-remote-commit").textContent = data.remote_commit;
 
         const comps = data.componentes || {};
-        _setBadgeComponente("upd-badge-ui", !!comps.ui);
-        _setBadgeComponente("upd-badge-daemon", !!comps.daemon);
-        _setBadgeComponente("upd-badge-arduino", !!comps.arduino);
-        _setBadgeComponente("upd-badge-scripts", !!comps.scripts);
+        const vLoc = data.versoes_locais || {};
+        const vRem = data.versoes_remotas || {};
+        _setBadgeComponente("upd-badge-ui", !!comps.ui, vLoc.ui, vRem.ui);
+        _setBadgeComponente("upd-badge-daemon", !!comps.daemon, vLoc.daemon, vRem.daemon);
+        _setBadgeComponente("upd-badge-arduino", !!comps.arduino, vLoc.arduino, vRem.arduino);
+        _setBadgeComponente("upd-badge-scripts", !!comps.scripts, vLoc.scripts, vRem.scripts);
 
         const commitsEl = document.getElementById("upd-commits");
         if (data.novos_commits && data.novos_commits.length > 0) {
@@ -914,18 +918,21 @@
           commitsEl.classList.add("hidden");
         }
 
+        const uiLoc = vLoc.ui || "1.0.0";
+        const uiRem = vRem.ui || uiLoc;
         if (data.update_available) {
-          badge.textContent = `${data.local_commit} → ${data.remote_commit}`;
+          badge.textContent = uiLoc !== uiRem ? `v${uiLoc} → v${uiRem}` : `v${uiLoc} · Update`;
+          badge.title = `Commit ${data.local_commit} → ${data.remote_commit}`;
           badge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono bg-amber-950 text-amber-300 border border-amber-700";
-          btn.textContent = `Atualizar UI (${data.remote_commit})`;
+          btn.textContent = `Atualizar UI (${uiLoc !== uiRem ? "v" + uiRem : data.remote_commit})`;
           btn.classList.remove("hidden");
-          _setStatusUpdate("warn", `Atualização disponível: ${data.local_commit} → ${data.remote_commit}`);
+          _setStatusUpdate("warn", `Atualização disponível (${data.local_commit} → ${data.remote_commit})`);
         } else {
-          badge.textContent = `v. ${data.local_commit}`;
+          badge.textContent = `v${uiLoc}`;
           badge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700";
-          badge.title = "Interface atualizada (clique para verificar novamente)";
+          badge.title = `Commit ${data.local_commit} · Clique para verificar novamente`;
           btn.classList.add("hidden");
-          _setStatusUpdate("ok", `Tudo atualizado! Você já está na versão mais recente (${data.local_commit}).`);
+          _setStatusUpdate("ok", `Tudo atualizado! Todos os componentes na versão mais recente (commit ${data.local_commit}).`);
         }
       } catch (err) {
         badge.textContent = "v. erro";

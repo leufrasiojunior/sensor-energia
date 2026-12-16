@@ -57,14 +57,44 @@ atualizar_ui() {
   systemctl restart monitor-energia-ui.service
 }
 
+registrar_versao() {
+  local comp="$1"
+  local src="${INSTALL_REPO_DIR}/versions.json"
+  local dst="/etc/monitor-energia/installed_versions.json"
+  if [ -f "${src}" ]; then
+    mkdir -p /etc/monitor-energia
+    python3 -c '
+import json, sys
+comp, src_p, dst_p = sys.argv[1], sys.argv[2], sys.argv[3]
+src = json.load(open(src_p))
+try:
+    dst = json.load(open(dst_p))
+except Exception:
+    dst = dict(src)
+if comp == "all":
+    for k in ("ui", "daemon", "scripts"):
+        if k in src:
+            dst[k] = src[k]
+elif comp in src:
+    dst[comp] = src[comp]
+with open(dst_p, "w", encoding="utf-8") as f:
+    json.dump(dst, f, indent=2)
+' "${comp}" "${src}" "${dst}"
+    if id "${APP_USER}" &> /dev/null; then
+      chown "${APP_USER}:${APP_USER}" "${dst}"
+    fi
+  fi
+}
+
 case "${COMPONENTE}" in
-  daemon) atualizar_daemon ;;
-  scripts) atualizar_scripts ;;
-  ui) atualizar_ui ;;
+  daemon) atualizar_daemon; registrar_versao daemon ;;
+  scripts) atualizar_scripts; registrar_versao scripts ;;
+  ui) atualizar_ui; registrar_versao ui ;;
   all)
     atualizar_daemon
     atualizar_scripts
     atualizar_ui
+    registrar_versao all
     ;;
 esac
 
