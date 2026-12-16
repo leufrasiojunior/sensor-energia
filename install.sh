@@ -148,10 +148,13 @@ fi
 PROXMOX_IP="${DEFAULT_IP}"
 PROXMOX_USER="${DEFAULT_USER}"
 
-if env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "ssh -i '${SSH_DIR}/id_ed25519' -o UserKnownHostsFile='${SSH_DIR}/known_hosts' -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=4 '${PROXMOX_USER}@${PROXMOX_IP}' 'true'" 2>/dev/null; then
+echo "[SSH] Verificando conexão sem senha para ${PROXMOX_USER}@${PROXMOX_IP}..."
+SSH_TEST_OUT=""
+if SSH_TEST_OUT="$(env HOME="${APP_HOME}" su -s /bin/bash "${APP_USER}" -c "ssh -i '${SSH_DIR}/id_ed25519' -o UserKnownHostsFile='${SSH_DIR}/known_hosts' -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=4 '${PROXMOX_USER}@${PROXMOX_IP}' 'true'" 2>&1)"; then
   echo "[SSH] Autenticação sem senha já está funcionando para ${PROXMOX_USER}@${PROXMOX_IP}. Pulando etapa SSH."
   SSH_CONFIGURADO=true
 else
+  echo "[SSH] Conexão sem senha falhou (${PROXMOX_USER}@${PROXMOX_IP}): ${SSH_TEST_OUT}"
   RESP_SSH="n"
   if [ -r /dev/tty ]; then
     read -r -p "Deseja configurar e enviar a chave pública SSH para o servidor agora? [S/n]: " RESP_SSH </dev/tty || RESP_SSH="n"
