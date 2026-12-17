@@ -184,41 +184,88 @@ criar_usuario_dedicado() {
 }
 run_step "Configurando usuário dedicado (${APP_USER}) e grupos" criar_usuario_dedicado
 
-# [1/7] Dependências base + whiptail + ttyd
-instalar_apt_deps() {
-  export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq
-  apt-get install -y -qq --no-install-recommends python3-pip python3-dev curl unzip git openssh-client whiptail
-  if ! command -v ttyd &> /dev/null; then
+# [1/7] Dependências base + whiptail + ttyd (com checagem prévia)
+PACOTES_APT=(python3-pip python3-dev curl unzip git openssh-client whiptail)
+FALTANDO_APT=()
+for pkg in "${PACOTES_APT[@]}"; do
+  if ! dpkg -s "${pkg}" &> /dev/null; then
+    FALTANDO_APT+=("${pkg}")
+  fi
+done
+
+if [ "${#FALTANDO_APT[@]}" -eq 0 ]; then
+  printf "  %b Dependências base (apt) já instaladas\n" "${TICK}"
+else
+  printf "  %b Faltando pacotes apt: %b%s%b\n" "${CROSS}" "${COL_RED}" "${FALTANDO_APT[*]}" "${COL_NC}"
+  instalar_apt_faltantes() {
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    apt-get install -y -qq --no-install-recommends "${FALTANDO_APT[@]}"
+  }
+  run_step "Instalando pacotes faltantes (${FALTANDO_APT[*]})" instalar_apt_faltantes
+fi
+
+if command -v ttyd &> /dev/null; then
+  printf "  %b Terminal web (ttyd) já instalado\n" "${TICK}"
+else
+  printf "  %b Terminal web (ttyd) não encontrado\n" "${CROSS}"
+  instalar_ttyd() {
+    export DEBIAN_FRONTEND=noninteractive
     if ! apt-get install -y -qq --no-install-recommends ttyd 2>/dev/null; then
-      local arch ttyd_arch=""
-      arch="$(uname -m)"
-      case "${arch}" in
-        x86_64) ttyd_arch="x86_64" ;;
-        aarch64|arm64) ttyd_arch="aarch64" ;;
-        armv7l|armhf) ttyd_arch="armhf" ;;
-      esac
-      if [ -n "${ttyd_arch}" ]; then
-        curl -fsSL "https://github.com/tsl0922/ttyd/releases/latest/download/ttyd.${ttyd_arch}" -o /usr/local/bin/ttyd && chmod +x /usr/local/bin/ttyd || true
-      fi
+      apt-get update -qq && apt-get install -y -qq --no-install-recommends ttyd 2>/dev/null || {
+        local arch ttyd_arch=""
+        arch="$(uname -m)"
+        case "${arch}" in
+          x86_64) ttyd_arch="x86_64" ;;
+          aarch64|arm64) ttyd_arch="aarch64" ;;
+          armv7l|armhf) ttyd_arch="armhf" ;;
+        esac
+        if [ -n "${ttyd_arch}" ]; then
+          curl -fsSL "https://github.com/tsl0922/ttyd/releases/latest/download/ttyd.${ttyd_arch}" -o /usr/local/bin/ttyd && chmod +x /usr/local/bin/ttyd
+        fi
+      }
     fi
-  fi
-}
-run_step "Atualizando pacotes e instalando dependências base (apt + ttyd)" instalar_apt_deps
+  }
+  run_step "Instalando terminal web (ttyd)" instalar_ttyd || true
+fi
 
-# [2/7] Bibliotecas Python
-run_step "Instalando bibliotecas Python (pyserial, tinytuya, flask, requests)" \
-  pip3 install -q pyserial tinytuya flask requests --break-system-packages
+# [2/7] Bibliotecas Python (com checagem prévia)
+FALTANDO_PIP=()
+python3 -c "import serial" 2>/dev/null || FALTANDO_PIP+=("pyserial")
+python3 -c "import tinytuya" 2>/dev/null || FALTANDO_PIP+=("tinytuya")
+python3 -c "import flask" 2>/dev/null || FALTANDO_PIP+=("flask")
+python3 -c "import requests" 2>/dev/null || FALTANDO_PIP+=("requests")
 
-# [3/7] arduino-cli e core AVR
-instalar_arduino_cli() {
-  if ! command -v arduino-cli &> /dev/null; then
-    curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh
-  fi
-  as_app_user arduino-cli core update-index
-  as_app_user arduino-cli core install arduino:avr
-}
-run_step "Instalando arduino-cli e plataforma arduino:avr" instalar_arduino_cli
+if [ "${#FALTANDO_PIP[@]}" -eq 0 ]; then
+  printf "  %b Bibliotecas Python já instaladas\n" "${TICK}"
+else
+  printf "  %b Faltando bibliotecas Python: %b%s%b\n" "${CROSS}" "${COL_RED}" "${FALTANDO_PIP[*]}" "${COL_NC}"
+  run_step "Instalando bibliotecas Python (${FALTANDO_PIP[*]})" \
+    pip3 install -q "${FALTANDO_PIP[@]}" --break-system-packages
+fi
+
+# [3/7] arduino-cli e core AVR (com checagem prévia)
+TEM_ARDUINO_CLI=false
+TEM_CORE_AVR=false
+command -v arduino-cli &> /dev/null && TEM_ARDUINO_CLI=true
+if [ "${TEM_ARDUINO_CLI}" = "true" ] && as_app_user arduino-cli core list 2>/dev/null | grep -q "arduino:avr"; then
+  TEM_CORE_AVR=true
+fi
+
+if [ "${TEM_ARDUINO_CLI}" = "true" ] && [ "${TEM_CORE_AVR}" = "true" ]; then
+  printf "  %b arduino-cli e plataforma arduino:avr já instalados\n" "${TICK}"
+else
+  [ "${TEM_ARDUINO_CLI}" = "false" ] && printf "  %b arduino-cli não encontrado\n" "${CROSS}"
+  [ "${TEM_CORE_AVR}" = "false" ] && printf "  %b Plataforma arduino:avr não encontrada\n" "${CROSS}"
+  instalar_arduino_cli() {
+    if ! command -v arduino-cli &> /dev/null; then
+      curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=/usr/local/bin sh
+    fi
+    as_app_user arduino-cli core update-index
+    as_app_user arduino-cli core install arduino:avr
+  }
+  run_step "Instalando arduino-cli e plataforma arduino:avr" instalar_arduino_cli
+fi
 
 # [4/7] Repositório Git
 sincronizar_repo() {
