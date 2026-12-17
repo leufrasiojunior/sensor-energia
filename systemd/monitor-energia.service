@@ -2,12 +2,14 @@
 Description=Monitor de Energia Arduino e Controle Relé Proxmox
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
-Type=simple
+Type=notify
 ExecStart=/usr/bin/python3 -u /usr/local/bin/monitor_energia.py
 Restart=always
 RestartSec=5
+WatchdogSec=120
 User=monitor-energia
 Group=monitor-energia
 

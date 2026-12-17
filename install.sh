@@ -115,6 +115,22 @@ visudo -cf /etc/sudoers.d/monitor-energia
 install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia.service" /etc/systemd/system/monitor-energia.service
 install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia-ui.service" /etc/systemd/system/monitor-energia-ui.service
 install -m 644 "${INSTALL_REPO_DIR}/systemd/monitor-energia-terminal.service" /etc/systemd/system/monitor-energia-terminal.service
+
+mkdir -p /etc/systemd/system.conf.d /etc/systemd/journald.conf.d
+cat << 'EOF' > /etc/systemd/system.conf.d/99-watchdog.conf
+[Manager]
+RuntimeWatchdogSec=15s
+RebootWatchdogSec=2min
+EOF
+
+cat << 'EOF' > /etc/systemd/journald.conf.d/99-sd-protect.conf
+[Journal]
+SystemMaxUse=50M
+RuntimeMaxUse=20M
+EOF
+
+systemctl restart systemd-journald || true
+systemctl daemon-reexec || true
 systemctl daemon-reload
 systemctl enable monitor-energia.service monitor-energia-ui.service monitor-energia-terminal.service
 

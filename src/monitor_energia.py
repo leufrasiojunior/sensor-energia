@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import json
+import os
+import socket
 import time
 import traceback
 import serial
@@ -9,9 +11,35 @@ import tinytuya
 from datetime import datetime
 
 CONFIG_PATH = "/etc/monitor-energia/config.json"
+SERIAL_PING_SEG = 60
 SERIAL_WATCHDOG_SEG = 90
 HA_HEARTBEAT_SEG = 60
 LOG_HEARTBEAT_SEG = 600
+
+
+def _sd_notify(msg: str):
+    """Envia notificação ao systemd (READY=1 / WATCHDOG=1) via $NOTIFY_SOCKET."""
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return
+    try:
+        if addr.startswith("@"):
+            addr = "\0" + addr[1:]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.connect(addr)
+            sock.sendall(msg.encode("utf-8"))
+    except Exception:
+        pass
+
+
+def _sleep_com_watchdog(segundos: float):
+    """Dorme em blocos curtos mantendo o watchdog do systemd alimentado."""
+    restante = float(segundos)
+    while restante > 0:
+        _sd_notify("WATCHDOG=1")
+        fatia = min(5.0, restante)
+        time.sleep(fatia)
+        restante -= fatia
 
 
 def carregar_config():
@@ -45,29 +73,35 @@ def notificar_ha(cfg: dict, estado: str, motivo: str, silencioso: bool = False):
         print(f"[HA] Falha ao atualizar Home Assistant (ignorado se HA já estiver offline): {e}", flush=True)
 
 
+def _host_responde_ping(host: str) -> bool:
+    res = subprocess.run(
+        ["ping", "-c", "1", "-W", "2", host],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL
+    )
+    return res.returncode == 0
+
+
 def aguardar_ping_e_estabilizar(cfg: dict):
-    """Aguarda resposta de ping no DNS do Google (8.8.8.8) e conta tempo de estabilização."""
+    """Aguarda resposta de ping e conta tempo de estabilização."""
     host = cfg.get("ping_host", "8.8.8.8")
     estabilizacao = int(cfg.get("delay_pos_ping_seg", 30))
     print(f"[REDE] Aguardando resposta de ping em {host}...", flush=True)
 
     while True:
-        res = subprocess.run(
-            ["ping", "-c", "1", "-W", "2", host],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL
-        )
-        if res.returncode == 0:
+        _sd_notify("WATCHDOG=1")
+        if _host_responde_ping(host):
             print(f"[REDE] Ping em {host} respondeu! Aguardando {estabilizacao}s de estabilização...", flush=True)
             break
-        time.sleep(2)
+        _sleep_com_watchdog(2)
 
-    time.sleep(estabilizacao)
+    _sleep_com_watchdog(estabilizacao)
 
 
 def controlar_rele(cfg: dict, ligar: bool) -> bool:
     acao = "ON" if ligar else "OFF"
     for tentativa in range(1, 5):
+        _sd_notify("WATCHDOG=1")
         try:
             d = tinytuya.OutletDevice(
                 cfg["tuya_device_id"],
@@ -82,13 +116,14 @@ def controlar_rele(cfg: dict, ligar: bool) -> bool:
                 return True
         except Exception as e:
             print(f"[TUYA] Falha ao enviar {acao} (tentativa {tentativa}): {e}", flush=True)
-        time.sleep(3)
+        _sleep_com_watchdog(3)
     return False
 
 
 def garantir_rele_ligado_pos_blackout(cfg: dict):
     """Verifica o estado do relé após retorno de blackout sem cortar energia se já estiver ON."""
     for tentativa in range(1, 6):
+        _sd_notify("WATCHDOG=1")
         try:
             d = tinytuya.OutletDevice(
                 cfg["tuya_device_id"],
@@ -107,29 +142,80 @@ def garantir_rele_ligado_pos_blackout(cfg: dict):
             return True
         except Exception as e:
             print(f"[TUYA] Tentativa {tentativa} falhou ao consultar relé: {e}", flush=True)
-        time.sleep(4)
+        _sleep_com_watchdog(4)
     return False
 
 
-def desligar_servidor(cfg: dict):
+def desligar_servidor(cfg: dict) -> bool:
     comando_remoto = "sudo shutdown -h now" if cfg["usar_sudo"] else "shutdown -h now"
     alvo = f"{cfg['proxmox_user']}@{cfg['proxmox_ip']}"
-    print(f"[SSH] Enviando '{comando_remoto}' para {alvo}...", flush=True)
     cmd = [
         "ssh",
+        "-o", "BatchMode=yes",
         "-o", "StrictHostKeyChecking=no",
         "-o", "ConnectTimeout=5",
         alvo,
         comando_remoto
     ]
-    subprocess.run(cmd, check=False)
+    for tentativa in range(1, 4):
+        _sd_notify("WATCHDOG=1")
+        print(f"[SSH] Enviando '{comando_remoto}' para {alvo} (tentativa {tentativa}/3)...", flush=True)
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode == 0:
+            print(f"[SSH] Comando de shutdown aceito por {alvo}.", flush=True)
+            return True
+        saida = (res.stderr or res.stdout or "").strip()
+        print(f"[SSH] Tentativa {tentativa} falhou (código {res.returncode}): {saida}", flush=True)
+        if tentativa < 3:
+            _sleep_com_watchdog(5)
+    return False
+
+
+def _tratar_queda_energia(cfg: dict, ser, origem: str):
+    """Executa a contagem de tolerância à queda e o shutdown seguro se não houver retorno."""
+    delay_queda = int(cfg["delay_queda_seg"])
+    notificar_ha(cfg, "offline", f"{origem} (aguardando {delay_queda}s)")
+    print(f"[ALERTA] {origem}. Aguardando {delay_queda}s...", flush=True)
+
+    inicio = time.time()
+    ultimo_ha = inicio
+
+    while (time.time() - inicio) < delay_queda:
+        _sd_notify("WATCHDOG=1")
+        check = ser.readline().decode("utf-8", errors="ignore").strip()
+        if check == "EVENTO:RETORNO":
+            print("[INFO] Energia voltou antes do limite. Shutdown cancelado.", flush=True)
+            notificar_ha(cfg, "online", "Energia restabelecida antes do shutdown")
+            return "online"
+        if (time.time() - ultimo_ha) >= HA_HEARTBEAT_SEG:
+            notificar_ha(cfg, "offline", "Queda em andamento (contagem regressiva)", silencioso=True)
+            ultimo_ha = time.time()
+
+    notificar_ha(cfg, "desligando_servidor", "Limite de queda atingido; iniciando shutdown do servidor")
+    _sleep_com_watchdog(2)
+    ssh_ok = desligar_servidor(cfg)
+
+    if cfg.get("desligar_rele_apos_shutdown"):
+        espera = int(cfg["tempo_shutdown_servidor"])
+        print(f"[INFO] Aguardando {espera}s para concluir shutdown antes de cortar relé...", flush=True)
+        _sleep_com_watchdog(espera)
+        if ssh_ok or not _host_responde_ping(cfg["proxmox_ip"]):
+            controlar_rele(cfg, False)
+        else:
+            print(
+                f"[SEGURANÇA] SSH falhou e {cfg['proxmox_ip']} ainda responde ao ping. "
+                "Corte do relé abortado para evitar desligamento bruto!",
+                flush=True,
+            )
+    return "offline"
 
 
 def main():
-    cfg = carregar_config()
+    _sd_notify("READY=1")
     print("[SISTEMA] Monitor de energia iniciado.", flush=True)
 
     while True:
+        _sd_notify("WATCHDOG=1")
         try:
             cfg = carregar_config()
             with serial.Serial(cfg["porta_serial"], int(cfg["baud_rate"]), timeout=1) as ser:
@@ -138,13 +224,23 @@ def main():
                 ultimo_heartbeat_ha = 0.0
                 ultimo_log_heartbeat = time.time()
                 ultimo_estado = None
+                ping_serial_enviado = False
 
                 while True:
+                    _sd_notify("WATCHDOG=1")
                     linha = ser.readline().decode("utf-8", errors="ignore").strip()
                     agora = time.time()
 
                     if not linha:
-                        if (agora - ultimo_contato_arduino) > SERIAL_WATCHDOG_SEG:
+                        sem_contato = agora - ultimo_contato_arduino
+                        if not ping_serial_enviado and sem_contato >= SERIAL_PING_SEG:
+                            try:
+                                ser.write(b"STATUS?\n")
+                                ping_serial_enviado = True
+                            except Exception:
+                                pass
+
+                        if sem_contato > SERIAL_WATCHDOG_SEG:
                             print(
                                 f"[WATCHDOG] Sem resposta do Arduino há {SERIAL_WATCHDOG_SEG}s. "
                                 "Reiniciando conexão serial...",
@@ -164,14 +260,16 @@ def main():
                         continue
 
                     ultimo_contato_arduino = agora
+                    ping_serial_enviado = False
 
-                    if linha in ("HEARTBEAT:ONLINE", "HEARTBEAT:OFFLINE"):
-                        ultimo_estado = "online" if linha == "HEARTBEAT:ONLINE" else "offline"
-                        if (agora - ultimo_heartbeat_ha) >= HA_HEARTBEAT_SEG:
+                    if linha in ("HEARTBEAT:ONLINE", "HEARTBEAT:OFFLINE", "PONG"):
+                        if linha != "PONG":
+                            ultimo_estado = "online" if linha == "HEARTBEAT:ONLINE" else "offline"
+                        if ultimo_estado and (agora - ultimo_heartbeat_ha) >= HA_HEARTBEAT_SEG:
                             notificar_ha(cfg, ultimo_estado, "Heartbeat periódico (sensor ativo)", silencioso=True)
                             ultimo_heartbeat_ha = agora
                         if (agora - ultimo_log_heartbeat) >= LOG_HEARTBEAT_SEG:
-                            print(f"[HEARTBEAT] Arduino ativo ({ultimo_estado})", flush=True)
+                            print(f"[HEARTBEAT] Arduino ativo ({ultimo_estado or 'desconhecido'})", flush=True)
                             ultimo_log_heartbeat = agora
                         continue
 
@@ -187,55 +285,25 @@ def main():
                         ultimo_heartbeat_ha = ultimo_contato_arduino
 
                     elif linha == "STATUS:OFFLINE":
-                        ultimo_estado = "offline"
-                        notificar_ha(cfg, "offline", "Arduino iniciou sem energia da rua")
-                        ultimo_heartbeat_ha = time.time()
+                        ultimo_estado = _tratar_queda_energia(cfg, ser, "Arduino iniciou sem energia da rua")
+                        ultimo_contato_arduino = time.time()
+                        ultimo_heartbeat_ha = ultimo_contato_arduino
 
                     elif linha == "EVENTO:QUEDA":
-                        ultimo_estado = "offline"
-                        delay_queda = int(cfg["delay_queda_seg"])
-                        notificar_ha(cfg, "offline", f"Queda detectada (aguardando {delay_queda}s)")
-                        ultimo_heartbeat_ha = time.time()
-                        print(f"[ALERTA] Queda detectada. Aguardando {delay_queda}s...", flush=True)
-
-                        inicio = time.time()
-                        energia_voltou_rapido = False
-
-                        while (time.time() - inicio) < delay_queda:
-                            check = ser.readline().decode("utf-8", errors="ignore").strip()
-                            if check:
-                                ultimo_contato_arduino = time.time()
-                            if check == "EVENTO:RETORNO":
-                                print("[INFO] Energia voltou antes do limite. Shutdown cancelado.", flush=True)
-                                ultimo_estado = "online"
-                                notificar_ha(cfg, "online", "Energia restabelecida antes do shutdown")
-                                ultimo_heartbeat_ha = time.time()
-                                energia_voltou_rapido = True
-                                break
-
-                        if not energia_voltou_rapido:
-                            notificar_ha(cfg, "desligando_servidor", "Limite de queda atingido; iniciando shutdown do Proxmox")
-                            time.sleep(2)  # Garante gravação no banco do HA antes de desligar a VM
-                            desligar_servidor(cfg)
-
-                            if cfg["desligar_rele_apos_shutdown"]:
-                                espera = int(cfg["tempo_shutdown_servidor"])
-                                print(f"[INFO] Aguardando {espera}s para cortar relé...", flush=True)
-                                time.sleep(espera)
-                                controlar_rele(cfg, False)
+                        ultimo_estado = _tratar_queda_energia(cfg, ser, "Queda de energia detectada")
                         ultimo_contato_arduino = time.time()
+                        ultimo_heartbeat_ha = ultimo_contato_arduino
 
                     elif linha == "EVENTO:RETORNO":
                         ultimo_estado = "online"
                         delay_ret = int(cfg["delay_retorno_seg"])
                         print(f"[INFO] Energia retornou. Aguardando {delay_ret}s para estabilizar...", flush=True)
-                        time.sleep(delay_ret)
+                        _sleep_com_watchdog(delay_ret)
 
                         controlar_rele(cfg, False)
-                        time.sleep(5)
+                        _sleep_com_watchdog(5)
                         controlar_rele(cfg, True)
 
-                        # Aguarda rede/HA voltarem para registrar o estado online no histórico
                         aguardar_ping_e_estabilizar(cfg)
                         notificar_ha(cfg, "online", "Energia restabelecida e servidor religado")
                         ultimo_contato_arduino = time.time()
@@ -243,11 +311,11 @@ def main():
 
         except serial.SerialException as e:
             print(f"[ERRO SERIAL] {e}. Reconectando em 5s...", flush=True)
-            time.sleep(5)
+            _sleep_com_watchdog(5)
         except Exception as e:
             print(f"[ERRO INESPERADO] {e}. Reiniciando ciclo em 5s...", flush=True)
             traceback.print_exc()
-            time.sleep(5)
+            _sleep_com_watchdog(5)
 
 
 if __name__ == "__main__":
