@@ -18,7 +18,8 @@
     "ha_habilitado": true,
     "ha_url": "http://192.168.31.47:8123",
     "ha_token": "COLE_SEU_TOKEN_HA_AQUI",
-    "ha_entity_id": "sensor.status_energia_rua"
+    "ha_entity_id": "sensor.status_energia_rua",
+    "ha_intervalo_envio_seg": 60
   },
   "arduino": {
     "pino_sensor": 2,

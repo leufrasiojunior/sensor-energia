@@ -141,6 +141,32 @@
           </div>
         </div>
 
+        <div id="ha-status-home" class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+            <div class="flex items-center gap-2.5">
+              <h3 class="text-sm font-semibold text-cyan-400">Integração Home Assistant</h3>
+              <span data-ha-badge class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">Verificando...</span>
+            </div>
+            <button type="button" onclick="selecionarAba('ha')" class="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-medium transition">
+              Configurar
+            </button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1">
+            <div>
+              <span class="text-slate-400">Frequência periódica: </span>
+              <span data-ha-freq class="text-slate-200 font-mono">...</span>
+            </div>
+            <div>
+              <span class="text-slate-400">Último envio: </span>
+              <span data-ha-ultimo-envio class="text-slate-200 font-mono">...</span>
+            </div>
+          </div>
+          <div class="text-xs">
+            <span class="text-slate-400">Resultado: </span>
+            <span data-ha-resumo class="text-slate-300">Carregando status da integração...</span>
+          </div>
+        </div>
+
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-semibold text-slate-300">Logs Recentes (monitor-energia.service)</h3>
@@ -270,6 +296,26 @@
               <button type="button" onclick="testarHA()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-medium border border-slate-700">Testar HA</button>
             </div>
           </div>
+          <div id="ha-status-config" class="bg-slate-950 border border-slate-800 rounded-lg p-3.5 space-y-1.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-300">Status da Comunicação</span>
+              <span data-ha-badge class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">Verificando...</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+              <div>
+                <span class="text-slate-400">Frequência periódica: </span>
+                <span data-ha-freq class="text-slate-200 font-mono">...</span>
+              </div>
+              <div>
+                <span class="text-slate-400">Último envio: </span>
+                <span data-ha-ultimo-envio class="text-slate-200 font-mono">...</span>
+              </div>
+            </div>
+            <div class="text-xs">
+              <span class="text-slate-400">Resultado: </span>
+              <span data-ha-resumo class="text-slate-300">Carregando status da integração...</span>
+            </div>
+          </div>
           <div>
             <label class="block text-xs text-slate-400 mb-1">URL do Home Assistant</label>
             <input type="text" id="ha_url" placeholder="http://192.168.31.XX:8123" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono" />
@@ -281,6 +327,16 @@
           <div>
             <label class="block text-xs text-slate-400 mb-1">Token de Acesso de Longa Duração</label>
             <input type="password" id="ha_token" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono" />
+          </div>
+          <div>
+            <label for="ha_intervalo_envio_seg" class="block text-xs text-slate-400 mb-1">
+              Intervalo de Envio Periódico (segundos)
+            </label>
+            <input type="number" id="ha_intervalo_envio_seg" min="0" step="1" placeholder="60"
+              class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm font-mono" />
+            <p class="text-[11px] text-slate-400 mt-1">
+              Padrão: <code>60</code>s. Use <code>0</code> para desativar o envio periódico (envios imediatos de queda, mudança de estágio e retorno continuam ativos) ou informe um número inteiro a partir de <code>10</code> segundos.
+            </p>
           </div>
         </section>
 
@@ -601,6 +657,7 @@
       document.getElementById("ha_url").value = py.ha_url || "";
       document.getElementById("ha_entity_id").value = py.ha_entity_id || "sensor.status_energia_rua";
       document.getElementById("ha_token").value = py.ha_token || "";
+      document.getElementById("ha_intervalo_envio_seg").value = py.ha_intervalo_envio_seg ?? 60;
 
       document.getElementById("pino_sensor").value = ard.pino_sensor;
       document.getElementById("debounce_ms").value = ard.debounce_ms;
@@ -612,6 +669,17 @@
 
     document.getElementById("form-config").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const rawIntervaloHa = document.getElementById("ha_intervalo_envio_seg").value.trim();
+      if (!/^\d+$/.test(rawIntervaloHa)) {
+        mostrarAlerta(false, "Intervalo de envio periódico ao Home Assistant inválido: informe 0 para desativar ou um número inteiro a partir de 10 segundos.");
+        return;
+      }
+      const intervaloHa = Number(rawIntervaloHa);
+      if (intervaloHa !== 0 && intervaloHa < 10) {
+        mostrarAlerta(false, "Intervalo de envio periódico ao Home Assistant inválido: informe 0 para desativar ou um número inteiro a partir de 10 segundos.");
+        return;
+      }
+
       const btn = document.getElementById("btn-salvar");
       btn.disabled = true;
       btn.textContent = "Aplicando (aguarde compilação/reinício)...";
@@ -637,6 +705,7 @@
           ha_url: document.getElementById("ha_url").value.trim(),
           ha_token: document.getElementById("ha_token").value.trim(),
           ha_entity_id: document.getElementById("ha_entity_id").value.trim(),
+          ha_intervalo_envio_seg: intervaloHa,
         },
         arduino: {
           pino_sensor: Number(document.getElementById("pino_sensor").value),
@@ -696,6 +765,73 @@
       }
     }
 
+    function renderizarStatusHA(ha) {
+      const resultado = ha.ultimo_resultado || "pendente";
+      const badges = {
+        sucesso: {
+          texto: "Sucesso",
+          cls: "px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-950 text-emerald-300 border border-emerald-800"
+        },
+        erro: {
+          texto: "Erro",
+          cls: "px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-rose-950 text-rose-300 border border-rose-800"
+        },
+        pendente: {
+          texto: "Aguardando envio",
+          cls: "px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-950 text-amber-300 border border-amber-700"
+        },
+        nao_configurado: {
+          texto: "Não configurada",
+          cls: "px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700"
+        },
+        desativado: {
+          texto: "Desativada",
+          cls: "px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700"
+        }
+      };
+      const badgeInfo = badges[resultado] || badges.pendente;
+
+      let textoFreq = "";
+      if (ha.configurado) {
+        textoFreq = ha.intervalo_periodico_seg === 0
+          ? "Desativado (somente eventos imediatos)"
+          : "A cada " + ha.intervalo_periodico_seg + "s";
+      } else if (resultado === "desativado") {
+        textoFreq = "Integração desativada";
+      } else {
+        textoFreq = "Integração não configurada";
+      }
+
+      const textoUltimoEnvio = ha.configurado
+        ? (ha.ultimo_envio_em || "Ainda não houve envio")
+        : "—";
+
+      const textoResumo = ha.ultimo_resumo || "Sem detalhes disponíveis.";
+      const clsResumo = resultado === "erro"
+        ? "text-rose-300"
+        : (resultado === "sucesso" ? "text-emerald-300" : "text-slate-300");
+
+      ["ha-status-home", "ha-status-config"].forEach((id) => {
+        const container = document.getElementById(id);
+        if (!container) return;
+        const badgeEl = container.querySelector("[data-ha-badge]");
+        const freqEl = container.querySelector("[data-ha-freq]");
+        const envioEl = container.querySelector("[data-ha-ultimo-envio]");
+        const resumoEl = container.querySelector("[data-ha-resumo]");
+
+        if (badgeEl) {
+          badgeEl.textContent = badgeInfo.texto;
+          badgeEl.className = badgeInfo.cls;
+        }
+        if (freqEl) freqEl.textContent = textoFreq;
+        if (envioEl) envioEl.textContent = textoUltimoEnvio;
+        if (resumoEl) {
+          resumoEl.textContent = textoResumo;
+          resumoEl.className = clsResumo;
+        }
+      });
+    }
+
     async function atualizarLogs() {
       const res = await fetch("/api/status");
       const data = await res.json();
@@ -708,6 +844,7 @@
         badge.className = "px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-950 text-rose-400 border border-rose-800";
       }
       document.getElementById("box-logs").textContent = data.logs;
+      if (data.ha_status) renderizarStatusHA(data.ha_status);
     }
 
     async function testarSSH() {

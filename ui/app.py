@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
 import io
 import json
 import os
@@ -17,6 +19,11 @@ from flask import Flask, render_template, request, jsonify, send_file
 
 app = Flask(__name__)
 CONFIG_PATH = os.environ.get("MONITOR_CONFIG_PATH", "/etc/monitor-energia/config.json")
+DEFAULT_HA_STATUS_PATH = "/dev/shm/monitor-energia-ha-status.json"
+FALLBACK_HA_STATUS_PATH = "/tmp/monitor-energia-ha-status.json"
+HA_STATUS_PATH = os.environ.get("MONITOR_HA_STATUS_PATH", DEFAULT_HA_STATUS_PATH)
+HA_INTERVALO_PADRAO_SEG = 60
+HA_INTERVALO_MIN_SEG = 10
 _DEFAULT_REPO_DIR = "/opt/sensor-energia"
 if not os.path.isdir(os.path.join(_DEFAULT_REPO_DIR, ".git")):
     _LOCAL_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -123,6 +130,115 @@ def salvar_config(data):
         json.dump(data, f, indent=2)
 
 
+def _validar_intervalo_ha(valor) -> tuple[int | None, str | None]:
+    msg_erro = (
+        "Intervalo de envio periódico ao Home Assistant inválido: "
+        "informe 0 para desativar ou um número inteiro a partir de 10 segundos."
+    )
+    if valor is None or isinstance(valor, bool):
+        return None, msg_erro
+
+    if isinstance(valor, int):
+        n = valor
+    elif isinstance(valor, str):
+        s = valor.strip()
+        if not s or not re.fullmatch(r"-?\d+", s):
+            return None, msg_erro
+        n = int(s)
+    else:
+        return None, msg_erro
+
+    if n == 0 or n >= HA_INTERVALO_MIN_SEG:
+        return n, None
+    return None, msg_erro
+
+
+def _normalizar_config_ha(cfg: dict) -> dict:
+    py = dict(cfg.get("python", {}))
+    if "ha_intervalo_envio_seg" not in py or py.get("ha_intervalo_envio_seg") is None:
+        py["ha_intervalo_envio_seg"] = HA_INTERVALO_PADRAO_SEG
+    return {**cfg, "python": py}
+
+
+def _ler_snapshot_ha_tmpfs() -> dict | None:
+    caminhos = [HA_STATUS_PATH]
+    if FALLBACK_HA_STATUS_PATH not in caminhos:
+        caminhos.append(FALLBACK_HA_STATUS_PATH)
+
+    for caminho in caminhos:
+        if not os.path.isfile(caminho):
+            continue
+        try:
+            with open(caminho, "r", encoding="utf-8") as f:
+                dados = json.load(f)
+            if isinstance(dados, dict):
+                return dados
+        except (OSError, ValueError):
+            return None
+    return None
+
+
+def _obter_status_ha() -> dict:
+    try:
+        py = ler_config().get("python", {})
+    except Exception:
+        py = {}
+
+    habilitado = bool(py.get("ha_habilitado", False))
+    ha_url = str(py.get("ha_url") or "").strip()
+    ha_token = str(py.get("ha_token") or "").strip()
+    ha_entity_id = str(py.get("ha_entity_id") or "").strip()
+    intervalo, erro = _validar_intervalo_ha(
+        py.get("ha_intervalo_envio_seg", HA_INTERVALO_PADRAO_SEG)
+    )
+    intervalo_seg = intervalo if erro is None else HA_INTERVALO_PADRAO_SEG
+    dados_ok = bool(ha_url and ha_token and ha_entity_id)
+    configurado = habilitado and dados_ok
+
+    base = {
+        "configurado": configurado,
+        "habilitado": habilitado,
+        "entity_id": ha_entity_id,
+        "intervalo_periodico_seg": intervalo_seg,
+        "ultimo_envio_em": None,
+        "ultimo_resultado": "pendente",
+        "ultimo_resumo": "Nenhum envio registrado ainda.",
+        "ultimo_estado": None,
+        "ultimo_estagio": None,
+        "ultima_origem": None,
+        "tentativas": 0,
+    }
+
+    if not habilitado:
+        base["ultimo_resultado"] = "desativado"
+        base["ultimo_resumo"] = "Integração com Home Assistant desativada nas configurações."
+        return base
+
+    if not dados_ok:
+        base["ultimo_resultado"] = "nao_configurado"
+        base["ultimo_resumo"] = (
+            "Integração não configurada (preencha URL, Entidade e Token do Home Assistant)."
+        )
+        return base
+
+    snap = _ler_snapshot_ha_tmpfs()
+    if snap and snap.get("ultimo_envio_em"):
+        base["ultimo_envio_em"] = snap.get("ultimo_envio_em")
+        if snap.get("ultimo_resultado") in ("sucesso", "erro", "pendente"):
+            base["ultimo_resultado"] = snap["ultimo_resultado"]
+        if snap.get("ultimo_resumo") is not None:
+            base["ultimo_resumo"] = str(snap["ultimo_resumo"])
+        base["ultimo_estado"] = snap.get("ultimo_estado")
+        base["ultimo_estagio"] = snap.get("ultimo_estagio")
+        base["ultima_origem"] = snap.get("ultima_origem")
+        try:
+            base["tentativas"] = int(snap.get("tentativas") or 0)
+        except (TypeError, ValueError):
+            base["tentativas"] = 0
+
+    return base
+
+
 def sincronizar_ino_para_config(codigo_ino: str, cfg: dict) -> list:
     """Extrai constantes conhecidas de um .ino enviado manualmente e atualiza o config.json."""
     alterados = []
@@ -189,13 +305,31 @@ def index(aba="home"):
 
 @app.route("/api/config", methods=["GET"])
 def get_config():
-    return jsonify(ler_config())
+    return jsonify(_normalizar_config_ha(ler_config()))
 
 
 @app.route("/api/config", methods=["POST"])
 def update_config():
     antiga = ler_config()
-    nova = request.json
+    nova = request.get_json(silent=True)
+    if (
+        not isinstance(nova, dict)
+        or not isinstance(nova.get("python"), dict)
+        or not isinstance(nova.get("arduino"), dict)
+    ):
+        return jsonify({"ok": False, "mensagem": "Payload de configuração inválido."}), 400
+
+    if "ha_intervalo_envio_seg" in nova["python"]:
+        intervalo_valido, erro_intervalo = _validar_intervalo_ha(
+            nova["python"]["ha_intervalo_envio_seg"]
+        )
+        if erro_intervalo:
+            return jsonify({"ok": False, "mensagem": erro_intervalo}), 400
+        nova["python"]["ha_intervalo_envio_seg"] = intervalo_valido
+    else:
+        nova["python"]["ha_intervalo_envio_seg"] = antiga.get("python", {}).get(
+            "ha_intervalo_envio_seg", HA_INTERVALO_PADRAO_SEG
+        )
 
     arduino_mudou = (
         antiga["arduino"] != nova["arduino"]
@@ -236,11 +370,14 @@ def update_config():
         logs_execucao.append(res.stdout.strip())
 
     elif python_mudou:
-        logs_execucao.append("Variáveis do Python alteradas. Reiniciando monitor-energia.service...")
-        res = subprocess.run(_systemctl_cmd("restart", "monitor-energia.service"), capture_output=True, text=True)
-        if res.returncode != 0:
-            return jsonify({"ok": False, "mensagem": "Erro ao reiniciar serviço", "detalhes": res.stderr}), 500
-        logs_execucao.append("Serviço reiniciado com sucesso.")
+        if shutil.which("systemctl"):
+            logs_execucao.append("Variáveis do Python alteradas. Reiniciando monitor-energia.service...")
+            res = subprocess.run(_systemctl_cmd("restart", "monitor-energia.service"), capture_output=True, text=True)
+            if res.returncode != 0:
+                return jsonify({"ok": False, "mensagem": "Erro ao reiniciar serviço", "detalhes": res.stderr}), 500
+            logs_execucao.append("Serviço reiniciado com sucesso.")
+        else:
+            logs_execucao.append("Configurações salvas (systemctl indisponível neste ambiente local).")
     else:
         logs_execucao.append("Nenhuma alteração detectada.")
 
@@ -434,18 +571,21 @@ def restaurar_backup():
 
 @app.route("/api/status", methods=["GET"])
 def status():
+    ha_status = _obter_status_ha()
     try:
         svc = subprocess.run(["systemctl", "is-active", "monitor-energia.service"], capture_output=True, text=True)
         logs = subprocess.run(["journalctl", "-u", "monitor-energia.service", "-n", "25", "--no-pager"], capture_output=True, text=True)
         texto_logs = logs.stdout.strip() or logs.stderr.strip() or "Nenhum log registrado ainda para monitor-energia.service."
         return jsonify({
             "service_status": svc.stdout.strip() or "inactive",
-            "logs": texto_logs
+            "logs": texto_logs,
+            "ha_status": ha_status,
         })
     except FileNotFoundError:
         return jsonify({
             "service_status": "local-dev",
-            "logs": "[Modo local] systemctl/journalctl não disponíveis neste ambiente."
+            "logs": "[Modo local] systemctl/journalctl não disponíveis neste ambiente.",
+            "ha_status": ha_status,
         })
 
 
