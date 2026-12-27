@@ -1058,10 +1058,17 @@
         const uiLoc = vLoc.ui || "1.0.0";
         const uiRem = vRem.ui || uiLoc;
         if (data.update_available) {
+          const uiPendente = !!comps.ui;
           badge.textContent = uiLoc !== uiRem ? `v${uiLoc} → v${uiRem}` : `v${uiLoc} · Update`;
           badge.title = `Commit ${data.local_commit} → ${data.remote_commit}`;
           badge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono bg-amber-950 text-amber-300 border border-amber-700";
-          btn.textContent = `Atualizar UI (${uiLoc !== uiRem ? "v" + uiRem : data.remote_commit})`;
+          if (uiPendente) {
+            btn.textContent = `Atualizar UI (${uiLoc !== uiRem ? "v" + uiRem : data.remote_commit})`;
+            btn.onclick = atualizarInterface;
+          } else {
+            btn.textContent = "Ver Atualizações";
+            btn.onclick = () => selecionarAba("updates");
+          }
           btn.classList.remove("hidden");
           _setStatusUpdate("warn", `Atualização disponível (${data.local_commit} → ${data.remote_commit})`);
         } else {
@@ -1069,6 +1076,8 @@
           badge.className = "px-2.5 py-1 rounded-full text-[11px] font-mono bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700";
           badge.title = `Commit ${data.local_commit} · Clique para verificar novamente`;
           btn.classList.add("hidden");
+          btn.disabled = false;
+          btn.onclick = atualizarInterface;
           _setStatusUpdate("ok", `Tudo atualizado! Todos os componentes na versão mais recente (commit ${data.local_commit}).`);
         }
       } catch (err) {
@@ -1083,6 +1092,48 @@
           btnVerificar.classList.remove("opacity-60", "cursor-wait");
         }
       }
+    }
+
+    function aguardarReinicioPainel(instanciaAnterior, logPath = "") {
+      const inicio = Date.now();
+      const timeoutMs = 45000;
+      const intervaloMs = 1500;
+      const esperaInicialMs = 2000;
+
+      const verificar = async () => {
+        try {
+          const res = await fetch("/api/status", { cache: "no-store" });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.ui_instance_id && data.ui_instance_id !== instanciaAnterior) {
+              location.reload();
+              return;
+            }
+          }
+        } catch (err) {
+          // Serviço ainda reiniciando
+        }
+
+        if (Date.now() - inicio >= timeoutMs) {
+          const sufixoLog = logPath ? `\nConsulte o log da atualização em: ${logPath}` : "";
+          mostrarAlerta(
+            false,
+            "O painel web não reiniciou no tempo esperado (45s). A atualização pode ter falhado ou ainda estar em andamento." + sufixoLog
+          );
+          const btn = document.getElementById("btn-atualizar-ui");
+          if (btn && btn.disabled) {
+            btn.disabled = false;
+          }
+          verificarAtualizacao(true);
+          return;
+        }
+
+        mostrarAlerta(true, "Atualização em andamento... Aguardando o reinício do painel web.");
+        setTimeout(verificar, intervaloMs);
+      };
+
+      mostrarAlerta(true, "Atualização em andamento... Aguardando o reinício do painel web.");
+      setTimeout(verificar, esperaInicialMs);
     }
 
     async function atualizarComponente(comp) {
@@ -1105,7 +1156,7 @@
         mostrarAlerta(data.ok, `${data.mensagem}${data.detalhes ? "\n\n" + data.detalhes : ""}`);
         if (data.ok) {
           if (data.ui_reiniciando) {
-            setTimeout(() => location.reload(), 4500);
+            aguardarReinicioPainel(data.ui_instance_id, data.log_path);
           } else {
             await verificarAtualizacao(true);
             atualizarLogs();
@@ -1127,7 +1178,7 @@
         const data = await res.json();
         mostrarAlerta(data.ok, data.mensagem);
         if (data.ok) {
-          setTimeout(() => location.reload(), 4500);
+          aguardarReinicioPainel(data.ui_instance_id, data.log_path);
         } else {
           btn.disabled = false;
           btn.textContent = "Atualizar UI";

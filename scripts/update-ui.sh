@@ -10,13 +10,17 @@ fi
 REPO_URL="${REPO_URL:-https://github.com/leufrasiojunior/sensor-energia.git}"
 REPO_BRANCH="${REPO_BRANCH:-main}"
 INSTALL_REPO_DIR="${INSTALL_REPO_DIR:-/opt/sensor-energia}"
+APP_USER="${APP_USER:-monitor-energia}"
 
 echo "[1/3] Atualizando repositório em ${INSTALL_REPO_DIR}..."
 if [ -d "${INSTALL_REPO_DIR}/.git" ]; then
-  git -C "${INSTALL_REPO_DIR}" pull --ff-only origin "${REPO_BRANCH}"
+  git -c safe.directory="${INSTALL_REPO_DIR}" -C "${INSTALL_REPO_DIR}" pull --ff-only origin "${REPO_BRANCH}"
 else
   rm -rf "${INSTALL_REPO_DIR}"
   git clone --depth 1 --branch "${REPO_BRANCH}" "${REPO_URL}" "${INSTALL_REPO_DIR}"
+fi
+if id "${APP_USER}" &> /dev/null; then
+  chown -R "${APP_USER}:${APP_USER}" "${INSTALL_REPO_DIR}"
 fi
 
 echo "[2/3] Atualizando arquivos da interface em /opt/monitor-energia-ui..."
@@ -24,23 +28,29 @@ mkdir -p /opt/monitor-energia-ui/templates
 install -m 755 "${INSTALL_REPO_DIR}/ui/app.py" /opt/monitor-energia-ui/app.py
 install -m 644 "${INSTALL_REPO_DIR}/ui/templates/index.html" /opt/monitor-energia-ui/templates/index.html
 install -m 755 "${INSTALL_REPO_DIR}/scripts/update-ui.sh" /usr/local/bin/update-ui.sh
-if id monitor-energia &> /dev/null; then
-  chown -R monitor-energia:monitor-energia /opt/monitor-energia-ui
+if id "${APP_USER}" &> /dev/null; then
+  chown -R "${APP_USER}:${APP_USER}" /opt/monitor-energia-ui
 fi
 
 if [ -f "${INSTALL_REPO_DIR}/versions.json" ]; then
   mkdir -p /etc/monitor-energia
   python3 -c '
-import json, os
-src = json.load(open(os.environ["SRC"]))
-dst_path = "/etc/monitor-energia/installed_versions.json"
-dst = json.load(open(dst_path)) if os.path.isfile(dst_path) else dict(src)
-dst["ui"] = src.get("ui", "1.0.0")
-with open(dst_path, "w", encoding="utf-8") as f:
+import json, sys
+src_p, dst_p = sys.argv[1], sys.argv[2]
+with open(src_p, "r", encoding="utf-8") as f:
+    src = json.load(f)
+try:
+    with open(dst_p, "r", encoding="utf-8") as f:
+        dst = json.load(f)
+except Exception:
+    dst = dict(src)
+if "ui" in src:
+    dst["ui"] = str(src["ui"])
+with open(dst_p, "w", encoding="utf-8") as f:
     json.dump(dst, f, indent=2)
-' SRC="${INSTALL_REPO_DIR}/versions.json"
-  if id monitor-energia &> /dev/null; then
-    chown monitor-energia:monitor-energia /etc/monitor-energia/installed_versions.json
+' "${INSTALL_REPO_DIR}/versions.json" "/etc/monitor-energia/installed_versions.json"
+  if id "${APP_USER}" &> /dev/null; then
+    chown "${APP_USER}:${APP_USER}" /etc/monitor-energia/installed_versions.json
   fi
 fi
 

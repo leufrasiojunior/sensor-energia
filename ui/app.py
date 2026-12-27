@@ -32,6 +32,8 @@ if not os.path.isdir(os.path.join(_DEFAULT_REPO_DIR, ".git")):
 REPO_DIR = os.environ.get("SENSOR_REPO_DIR", _DEFAULT_REPO_DIR)
 _UPDATE_CACHE = {"ts": 0.0, "data": None}
 UPDATE_CACHE_TTL = 300
+APP_INSTANCE_ID = f"{os.getpid()}-{int(time.time() * 1000)}"
+UPDATE_LOG_PATH = os.environ.get("MONITOR_UPDATE_LOG_PATH", "/tmp/monitor-energia-update.log")
 
 INO_TEMPLATE = """// Gerado automaticamente pelo Painel Web Monitor Energia
 #include <string.h>
@@ -580,12 +582,14 @@ def status():
             "service_status": svc.stdout.strip() or "inactive",
             "logs": texto_logs,
             "ha_status": ha_status,
+            "ui_instance_id": APP_INSTANCE_ID,
         })
     except FileNotFoundError:
         return jsonify({
             "service_status": "local-dev",
             "logs": "[Modo local] systemctl/journalctl não disponíveis neste ambiente.",
             "ha_status": ha_status,
+            "ui_instance_id": APP_INSTANCE_ID,
         })
 
 
@@ -1001,6 +1005,40 @@ def _gravar_firmware_github(cfg: dict):
     return False, f"Falha ao gravar firmware ({origem}).", (res.stdout + "\n" + res.stderr).strip()
 
 
+def _iniciar_update_background(cmd_str: str) -> str:
+    log_path = ""
+    log_file = None
+    for candidate in (UPDATE_LOG_PATH, f"/tmp/monitor-energia-update-{os.getuid()}.log"):
+        try:
+            log_file = open(candidate, "wb")
+            log_path = candidate
+            break
+        except OSError:
+            continue
+
+    if log_file is not None:
+        try:
+            header = f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] {cmd_str}\n"
+            log_file.write(header.encode("utf-8"))
+            log_file.flush()
+            subprocess.Popen(
+                ["bash", "-c", cmd_str],
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        finally:
+            log_file.close()
+    else:
+        subprocess.Popen(
+            ["bash", "-c", cmd_str],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    return log_path
+
+
 @app.route("/api/atualizar-componente", methods=["POST"])
 def atualizar_componente():
     body = request.get_json(silent=True) or {}
@@ -1029,15 +1067,12 @@ def atualizar_componente():
 
     if comp in ("ui", "all"):
         cmd_str = "sleep 1 && " + " ".join(shlex.quote(c) for c in cmd)
-        subprocess.Popen(
-            ["bash", "-c", cmd_str],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        log_path = _iniciar_update_background(cmd_str)
         return jsonify({
             "ok": True,
             "ui_reiniciando": True,
+            "ui_instance_id": APP_INSTANCE_ID,
+            "log_path": log_path,
             "mensagem": f"Atualização de '{comp}' iniciada! Reiniciando o painel web...",
         })
 
@@ -1066,13 +1101,14 @@ def atualizar_ui():
 
     _UPDATE_CACHE["ts"] = 0.0
     _UPDATE_CACHE["data"] = None
-    subprocess.Popen(
-        ["bash", "-c", cmd_str],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    return jsonify({"ok": True, "mensagem": "Atualização iniciada! Reiniciando o painel web..."})
+    log_path = _iniciar_update_background(cmd_str)
+    return jsonify({
+        "ok": True,
+        "ui_reiniciando": True,
+        "ui_instance_id": APP_INSTANCE_ID,
+        "log_path": log_path,
+        "mensagem": "Atualização iniciada! Reiniciando o painel web...",
+    })
 
 
 if __name__ == "__main__":

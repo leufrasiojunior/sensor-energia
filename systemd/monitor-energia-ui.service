@@ -7,6 +7,7 @@ Type=simple
 ExecStart=/usr/bin/python3 /opt/monitor-energia-ui/app.py
 Restart=always
 RestartSec=3
+KillMode=process
 User=monitor-energia
 Group=monitor-energia
 WorkingDirectory=/opt/monitor-energia-ui

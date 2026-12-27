@@ -21,10 +21,13 @@ case "${COMPONENTE}" in
 esac
 
 if [ -d "${INSTALL_REPO_DIR}/.git" ]; then
-  git -C "${INSTALL_REPO_DIR}" pull --ff-only origin "${REPO_BRANCH}"
+  git -c safe.directory="${INSTALL_REPO_DIR}" -C "${INSTALL_REPO_DIR}" pull --ff-only origin "${REPO_BRANCH}"
 else
   rm -rf "${INSTALL_REPO_DIR}"
   git clone --depth 1 --branch "${REPO_BRANCH}" "${REPO_URL}" "${INSTALL_REPO_DIR}"
+fi
+if id "${APP_USER}" &> /dev/null; then
+  chown -R "${APP_USER}:${APP_USER}" "${INSTALL_REPO_DIR}"
 fi
 
 atualizar_daemon() {
@@ -54,6 +57,10 @@ atualizar_ui() {
   if id "${APP_USER}" &> /dev/null; then
     chown -R "${APP_USER}:${APP_USER}" /opt/monitor-energia-ui
   fi
+}
+
+reiniciar_ui() {
+  echo "[UI] Reiniciando monitor-energia-ui.service..."
   systemctl restart monitor-energia-ui.service
 }
 
@@ -66,17 +73,19 @@ registrar_versao() {
     python3 -c '
 import json, sys
 comp, src_p, dst_p = sys.argv[1], sys.argv[2], sys.argv[3]
-src = json.load(open(src_p))
+with open(src_p, "r", encoding="utf-8") as f:
+    src = json.load(f)
 try:
-    dst = json.load(open(dst_p))
+    with open(dst_p, "r", encoding="utf-8") as f:
+        dst = json.load(f)
 except Exception:
     dst = dict(src)
 if comp == "all":
     for k in ("ui", "daemon", "scripts"):
         if k in src:
-            dst[k] = src[k]
+            dst[k] = str(src[k])
 elif comp in src:
-    dst[comp] = src[comp]
+    dst[comp] = str(src[comp])
 with open(dst_p, "w", encoding="utf-8") as f:
     json.dump(dst, f, indent=2)
 ' "${comp}" "${src}" "${dst}"
@@ -87,14 +96,25 @@ with open(dst_p, "w", encoding="utf-8") as f:
 }
 
 case "${COMPONENTE}" in
-  daemon) atualizar_daemon; registrar_versao daemon ;;
-  scripts) atualizar_scripts; registrar_versao scripts ;;
-  ui) atualizar_ui; registrar_versao ui ;;
+  daemon)
+    atualizar_daemon
+    registrar_versao daemon
+    ;;
+  scripts)
+    atualizar_scripts
+    registrar_versao scripts
+    ;;
+  ui)
+    atualizar_ui
+    registrar_versao ui
+    reiniciar_ui
+    ;;
   all)
     atualizar_daemon
     atualizar_scripts
     atualizar_ui
     registrar_versao all
+    reiniciar_ui
     ;;
 esac
 
